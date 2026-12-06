@@ -243,7 +243,7 @@ Real sensors are never perfect. The simulator adds random **Gaussian (bell-curve
 | Coverage | 17.5% | 44.3% | 58.1% | 93.4% | 96.2% | 96.2% | 100% |
 
 - It first passed 90% at 14.5 m and 95% at 17.4 m.
-- The first scan alone shows **17.5%** of the floor (about a sixth). The README says "about a fifth"; the exact figure is 17.5%.
+- The first scan alone shows **17.5%** of the floor (about a sixth).
 
 **Test 2, the noise test:**
 
@@ -268,7 +268,7 @@ Real sensors are never perfect. The simulator adds random **Gaussian (bell-curve
 
 ### Findings (from the README; keep their meaning)
 1. **The robot can map a whole house on its own.** At 2 cm noise: 100% of the floor seen, 99.3% correct, 0 bumps, 87 scans, about 42 m driven.
-2. **Most of the map comes quickly. The last corners take the longest.** About 45% after 5 m, more than 90% after about 15 m. The last ~5% took more than half of the driving.
+2. **Most of the map comes quickly. The last corners take the longest.** The first scan shows 17.5%, about 44% after 5 m, more than 90% after about 15 m. The last ~5% took more than half of the driving.
 3. **A worse sensor mostly hurts the walls, not the floor.**
    - At 10 cm noise: still 100% coverage and 97% accuracy, but walls found fell from 99.5% (perfect sensor) to about 61%.
    - Why: cells are 5 cm, so a 10 cm error is two cells, but the one-cell-short rule only protects one cell. Some readings "see through" the wall surface and wipe parts of it.
