@@ -35,7 +35,8 @@ A VL53L1X laser distance sensor sits on a small servo motor. The servo turns it 
 - **Live radar view:** a green sweep line follows the sensor, and a green dot appears wherever the laser hits something.
 - **A round map 4 m all around the scanner:** the sensor can see about 4 m, so the map is a circle with a 4 m radius (8 m across), centred on the page. If the sensor sees nothing within 4 m in a direction, the map is white all the way to the edge of the circle.
 - **Start and Stop from the website:** when stopped, the scanner rests at 90°, pointing straight ahead.
-- **Newest scan wins:** the map shows the room as it is *now*. Put a box in front of the scanner and the next sweep shows the box, and the old wall behind it disappears from the map.
+- **Newest scan wins:** the map shows the room as it is *now*. Put a box in front of the scanner and the next sweep shows the box, and the old wall behind it disappears from the map. Take the box away and the next sweep clears it again.
+- **No gray speckles:** the gaps between the beams are filled in, so open space shows as solid white.
 - **Mapping a bigger area:** turn the scanner around to see the other half of the room, or move it to new spots. Readings from every spot stay on the map.
 - **Download the map** as a PNG picture.
 
@@ -129,14 +130,24 @@ At first, the map added up every reading ever taken, so old walls stayed even af
 When a new reading arrives for the same direction, it replaces the old one. The page then clears the map and rebuilds it from the stored readings with `updateMap`, at most once per screen frame, so it stays fast.
 
 A few details:
-- **A failed reading never erases a wall.** When the sensor sees nothing within 4 m, it sends `ok` = 0, and that direction turns white to the edge of the circle. But `ok` = 0 never replaces a wall already seen in that direction, so a glitch can't wipe out a real wall. The catch: if you take a box away and there's nothing behind it within 4 m, the box stays until you click **Clear map**.
+- **"Nothing there" counts too.** When the sensor sees nothing within 4 m, it sends `ok` = 0. That reading also replaces the old one, and that direction turns white to the edge of the circle. So when you take an object away, the dent it left fills in white on the next sweep, and when you put it back, it shows again on the next sweep. The catch: if the sensor glitches on a real wall (for example a dark or shiny one), that bit of wall shows white for one sweep, then comes back on the next good reading.
 - **Readings from other scanner positions stay** until a newer reading from the same position and direction replaces them.
 - **Changing the facing or Flip redraws everything.** Each reading's direction is worked out again on every rebuild, so changing the **Scanner faces** slider or **Flip left/right** redraws the whole map correctly.
 - **The radar dots follow the same rule:** one dot per direction, the newest.
 
+## Filling the gaps between beams
+
+The beams are 2° apart and spread out with distance, so between two neighbouring beams there's a thin wedge that no beam passes through. Without help, those squares stay gray, and open space looks like a mix of white and gray dots.
+
+After every rebuild, the page fills the wedge between each pair of neighbouring beams with white:
+- **If either beam hit something:** up to one square short of the nearer of the two readings.
+- **If both saw nothing within 4 m:** all the way to the edge of the circle.
+
+It only fills squares that are still gray, so it never paints over a wall or anything the real beams found.
+
 ## Tips
 
-- **Walls look like dotted lines.** The beams are 2° apart and spread out with distance: 3 m away, neighbouring beams land about 10 cm apart.
+- **Walls look like dotted lines.** The beams are 2° apart and spread out with distance: 3 m away, neighbouring beams land about 10 cm apart. The floor in front of a wall is filled in white, but the wall itself only shows where a beam actually hit it.
 - **Some surfaces give bad readings.** Glass, mirrors, shiny and very dark surfaces can confuse the sensor.
 - **If the ESP32 keeps restarting when the servo moves,** the USB port may not give enough power. Try another port or a powered USB hub.
 - **If no port shows up in the Arduino IDE,** try another USB cable (many only charge), or install the CP210x driver from silabs.com.
@@ -275,7 +286,7 @@ The path from the living room to the bedroom was 9.7 m long, compared with 9.0 m
 
 **The website:** open the [live site](https://aashed2408.github.io/Lidar-Mapper/). To run it from your own computer, use a local web server, because browsers block JavaScript modules opened straight from a file.
 
-**The tests** (need Node). They check the simulation, floor plan uploads, the line reading for the real sensor, and "newest scan wins" (64 checks), and write the results to [results/test_results.md](results/test_results.md):
+**The tests** (need Node). They check the simulation, floor plan uploads, the line reading for the real sensor, and "newest scan wins" (73 checks), and write the results to [results/test_results.md](results/test_results.md):
 
 ```bash
 node tests/test.mjs

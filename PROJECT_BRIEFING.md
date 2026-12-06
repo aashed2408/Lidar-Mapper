@@ -16,7 +16,7 @@
 - **This is not full SLAM.** In both the simulator and the real scanner, the position is always known: the code is told it, or the person clicks it. The project does the *mapping* half of SLAM, not the *localization* half.
 - **The real scanner sweeps 180°, not 360°.** It sees half a circle at a time. "Turn 180°" lets you scan the other half by turning it around by hand.
 - **Test numbers are from simulations, not from the real room.** There are no measured accuracy numbers for the real scanner.
-- **Part of this briefing describes a change that isn't live yet.** The round 4 m map, "no obstacle = white to the edge" and the new tab order are in pull request #6, which was **open, not yet merged**, when this was written. If PR #6 hasn't been merged, the live site still shows the older square 8 m × 8 m map with "Simulation" as the first tab. Section 7 marks this clearly.
+- **Check which changes are live.** The round 4 m map and the new tab order (PR #6) are merged and live. The latest fix (PR #7: removed objects clear on the next sweep, and no gray speckles between beams) was **open, not yet merged**, when this was written. If PR #7 hasn't been merged, the live site still keeps a removed object's dent and shows gray speckles in open space. Section 7 explains both.
 
 ---
 
@@ -45,7 +45,8 @@ It started as a Python simulation of a small round robot with a spinning laser s
 | 15 Nov 2026 | README "Findings" sections written | #3 (merged) |
 | 20 Nov 2026 | **Real hardware**: ESP32 firmware + "Real sensor" mode + tests + README hardware section | #4 (merged) |
 | 6 Dec 2026 | Real sensor improvements: visible cursor, scanner starts in the centre, **Start/Stop with a resting position**, **"newest scan wins"** | #5 (merged) |
-| 6 Dec 2026 | **Round 4 m map**, "no obstacle = white to the edge", Real sensor becomes the first tab | #6 (**open, not yet merged**) |
+| 6 Dec 2026 | **Round 4 m map**, "no obstacle = white to the edge", Real sensor becomes the first tab | #6 (merged) |
+| 6 Dec 2026 | **Removed objects clear on the next sweep**, **gaps between beams filled** (no gray speckles), README rewritten for the finished project, this briefing added | #7 (**open, not yet merged**) |
 
 The owner uploaded the firmware to their own ESP32 between #5 and #6 and confirmed it works.
 
@@ -264,7 +265,7 @@ Real sensors are never perfect. The simulator adds random **Gaussian (bell-curve
 
 **Test 5:** downloading the example floor plan (800 × 640 px) and reading it back gives a 200 × 160 grid with **0 cells different** from the built-in house.
 
-**Overall:** the test file has **64 checks in 8 tests, all passing** (Tests 6–8 are the real-sensor tests in Part 3).
+**Overall:** the test file has **73 checks in 8 tests, all passing** (Tests 6–8 are the real-sensor tests in Part 3).
 
 ### Findings (from the README; keep their meaning)
 1. **The robot can map a whole house on its own.** At 2 cm noise: 100% of the floor seen, 99.3% correct, 0 bumps, 87 scans, about 42 m driven.
@@ -433,12 +434,14 @@ STATUS,STOPPED
    - **Radar dots:** they follow the same rule, one dot per direction, the newest, for the current scanner position.
    - **Other positions:** readings from other scanner positions stay until a newer reading from that same position and direction replaces them.
    - **Clear map** deletes all stored readings.
-   - **Failed readings:** a failed reading (ok = 0) **never replaces a good one**, so a glitch can't erase a real wall.
+   - **Failed readings:** at first, a reading with ok = 0 never replaced a good one, so a glitch couldn't erase a wall. PR #7 changed this (see section 7).
    - **Result (checked in a browser test with a pretend ESP32):** with a box at 1 m between 80° and 100°, the box appears and the 3 m wall behind it turns gray (unknown), while every other direction still shows the wall at 3 m.
 
 ---
 
-## 7. The newest change: PR #6 (open, not yet merged when this was written)
+## 7. The newest changes: PR #6 (merged) and PR #7 (open when this was written)
+
+### PR #6
 
 1. **Round map with a 4 m radius.**
    - The Real sensor map is now a **circle with a 4 m radius** (8 m across), matching the sensor's 4 m reach, with the scanner starting at its centre.
@@ -449,13 +452,27 @@ STATUS,STOPPED
 2. **No obstacle = white to the edge.**
    - When the sensor sees nothing within 4 m, it sends ok = 0. That direction now turns **white all the way to the edge of the circle**, with no wall.
    - Before, ok = 0 directions stayed gray.
-   - To keep the earlier promise that a glitch can't erase a wall, **ok = 0 never replaces a valid reading already stored for that direction**. The owner chose this option.
-   - The trade-off: if you remove a box and there's nothing within 4 m behind it, the box stays until you press Clear map.
+   - In PR #6, to keep the earlier promise that a glitch can't erase a wall, **ok = 0 never replaced a valid reading already stored for that direction**. The owner chose this option.
+   - The trade-off showed up in real use: when the owner took an object away with nothing behind it within 4 m, its "dent" stayed on the map. PR #7 fixes this (below).
 3. **Tab order.** The page now opens on **Real sensor** (the first tab). **Simulation** is the second tab and is unchanged.
 
-These were tested in Node (the 64 checks above, including new checks for this) and in a headless browser with a pretend ESP32.
+### PR #7 (two bugs the owner found while using the real scanner)
+1. **A removed object's dent stayed on the map.**
+   - **Cause:** with nothing behind the object within 4 m, the sensor sends ok = 0 for those angles, and ok = 0 wasn't allowed to replace the stored hit.
+   - **Fix:** the newest reading always wins, including ok = 0. The dent turns white to the edge on the next sweep, and an object put back shows again on the next sweep.
+   - **Trade-off:** if the sensor glitches on a real wall, that bit of wall shows white for one sweep, then comes back on the next good reading.
+2. **Gray speckles between the beams in open space.**
+   - **Cause:** the beams are 2° apart, so thin wedges between neighbouring beams were never crossed and stayed gray.
+   - **Fix:** after each rebuild, the wedge between every two stored neighbouring beams (same position, same Turn 180° state) is filled as free:
+     - up to one cell short of the nearer reading, if either beam hit something;
+     - to the edge of the round map, if both saw nothing.
+   - **Only cells that are still gray are filled**, so walls and everything the real beams marked are never changed.
+   - In a test with nothing within 4 m, the beams alone left **3,257** gray speckles in the half circle in front of the scanner; after filling there were **0**.
+   - A rebuild takes about 3 ms for one scanner position.
 
-### Real-sensor tests (Tests 6–8, 48 of the 64 checks)
+Both were tested in Node and in a headless browser with a pretend ESP32 copying the owner's screenshot.
+
+### Real-sensor tests (Tests 6–8, 57 of the 73 checks)
 **Test 6:**
 - line reading: valid readings, ok = 0 readings, `SWEEP_END`, empty lines, the wiring warning, and broken lines treated as messages;
 - chunks joined into whole lines;
@@ -472,10 +489,12 @@ These were tested in Node (the 64 checks above, including new checks for this) a
 
 **Test 8 (newest scan wins):**
 - box replaces wall;
-- ok = 0 doesn't erase a wall;
+- ok = 0 replaces an old wall in that direction;
 - angles rounded to 2°;
 - no obstacle → white to the edge;
-- a box replaces the white, and a later ok = 0 doesn't erase the box;
+- a box replaces the white, and taking it away (ok = 0) makes it white to the edge again;
+- an object taken away: the dent is white again after the next sweep, and putting it back shows it again;
+- gaps between beams: open space goes from 3,257 gray speckles to 0, inside 3 m walls is fully white, nothing beyond the walls turns white, and every wall cell is unchanged;
 - Turn 180° on and off are kept separately;
 - two scanner positions are kept separately;
 - Clear map empties everything;
@@ -497,8 +516,8 @@ These were tested in Node (the 64 checks above, including new checks for this) a
 - **STOP has to work instantly.** The firmware became non-blocking and checks for commands between every step.
 - **The invisible cursor.** The Windows inverting crosshair over middle gray.
 - **Old walls staying on the map.** "Newest scan wins".
-- **"Failed reading" and "nothing there" look the same** (both ok = 0). Resolved by letting ok = 0 fill white only where no wall has been seen.
-- **Dotted walls.** The beams are 2° apart and spread out with distance: at 3 m, neighbouring beams land about 10 cm apart. So far walls show as dotted black lines, with gray speckles between the white beam lines.
+- **"Failed reading" and "nothing there" look the same** (both ok = 0). At first ok = 0 could only fill white where no wall had been seen. Real use showed that a removed object then left a dent, so now the newest reading always wins.
+- **Dotted walls.** The beams are 2° apart and spread out with distance: at 3 m, neighbouring beams land about 10 cm apart. So far walls show as dotted black lines. Open space used to show gray speckles between the white beam lines, until PR #7 filled the gaps between neighbouring beams.
 
 ---
 
@@ -515,7 +534,7 @@ These were tested in Node (the 64 checks above, including new checks for this) a
   - 40 ms settle per step, 300 ms before the first reading;
   - 115200 baud, 50 ms timing budget, long mode, about 4 m range.
 - **Real map:** circle of 4 m radius (PR #6); before that, an 8 × 8 m square.
-- **Tests:** 64 checks in 8 tests, all passing.
+- **Tests:** 73 checks in 8 tests, all passing.
 
 ---
 
