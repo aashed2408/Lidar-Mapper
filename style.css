@@ -52,6 +52,10 @@ button {
 button:hover { background: #2459b5; }
 button:disabled { background: #9aa4b5; cursor: default; }
 
+/* The zoom row: the buttons with the current zoom between them */
+.zoomRow { align-items: center; }
+.zoomLabel { font-weight: 700; min-width: 10em; text-align: center; }
+
 .message { flex-basis: 100%; min-height: 1.3em; margin: 4px 0; font-weight: 600; color: #b3361d; }
 
 /* The two canvases side by side, stacked on narrow screens */
