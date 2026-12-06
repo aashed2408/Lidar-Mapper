@@ -4,7 +4,7 @@ import { writeFileSync, mkdirSync } from "node:fs";
 import { makeExampleHouse, imageToGrid, worldToRgba, toCell, cellCenter } from "../js/world.js";
 import { Explorer, planPath, pathLength } from "../js/explore.js";
 import { isUnknown, isFree, isOccupied, updateMap } from "../js/mapping.js";
-import { parseLine, LineSplitter, readingToBeam, beamEnd, newRoomMap, mapToRgba, ZOOM_RADII } from "../js/sensor.js";
+import { parseLine, LineSplitter, readingToBeam, beamEnd, newRoomMap, mapToRgba, ZOOM_RADII, usableReading, isTooClose, statusText } from "../js/sensor.js";
 import { ScanStore } from "../js/scanstore.js";
 
 const lines = [];      // the lines of the results file
@@ -660,6 +660,64 @@ log();
     const map = s.rebuild(newRoomMap(), HEADING, false);
     check("wall taken away: its line is gone after the next sweep", map.data.every((v) => !isOccupied(v)));
   }
+}
+log();
+
+// ---------- Test 11: an object too close to measure ----------
+log("## Test 11: Real sensor: an object too close to measure");
+log();
+{
+  const HEADING = 90;
+  // The new 4-part lines, with the sensor's status code.
+  const v = parseLine("90,1234,1,0");
+  check("'90,1234,1,0' is a valid reading with status 0",
+    v.type === "reading" && v.angleDeg === 90 && v.distanceMm === 1234 && v.ok === true && v.status === 0);
+  const c = parseLine("90,15,0,13");
+  check("'90,15,0,13' is a too-close reading (status 13)", c.type === "reading" && c.ok === false && c.status === 13 && isTooClose(c));
+  check("status 3 (distance clipped) also counts as too close", isTooClose(parseLine("90,0,0,3")));
+  const n = parseLine("90,0,0,2");
+  check("'90,0,0,2' (nothing found) is not too close", n.type === "reading" && !isTooClose(n));
+  check("old 3-part lines still work, with no status", parseLine("90,1234,1").status === undefined && !isTooClose(parseLine("90,0,0")));
+  check("a bad status turns the line into a message",
+    ["90,1,1,x", "90,1,1,256", "90,1,1,-1", "90,1,1,1.5", "90,1,1,"].every((t) => parseLine(t).type === "message"));
+  check("status codes are explained in plain words",
+    statusText(0) === "0: valid" && statusText(13) === "13: too close" && statusText(2) === "2: nothing found (signal fail)" &&
+    statusText(9) === "9: failed" && statusText(undefined) === "-");
+  check("a too-close reading becomes a hit 1 cm away (at least)",
+    usableReading(c).ok === true && usableReading(c).distanceMm === 15 &&
+    usableReading(parseLine("90,0,0,13")).distanceMm === 10 && usableReading(n) === n);
+
+  // On the map: a box right in front of the scanner (servo 80-100 degrees, 1.5 cm away), open space elsewhere.
+  const s = new ScanStore();
+  const q = s.addPosition(4, 4);
+  for (let a = 0; a <= 180; a += 2) {
+    s.add(q, parseLine(a >= 80 && a <= 100 ? `${a},15,0,13` : `${a},0,0,2`), false);
+  }
+  const map = s.rebuild(newRoomMap(1), HEADING, false, { x: 3, y: 3 });
+  // Straight ahead, from 10 cm to 90 cm: before this fix it was white (empty).
+  let whiteAhead = 0, grayAhead = 0;
+  for (let d = 0.1; d <= 0.9; d += 0.01) {
+    const v2 = map.data[Math.floor((1 + d) / map.cell) * map.nx + Math.floor(1 / map.cell)];
+    if (isFree(v2)) whiteAhead++;
+    if (isUnknown(v2)) grayAhead++;
+  }
+  check("too close: the space behind the object is NOT white (it is gray: unknown)", whiteAhead === 0 && grayAhead > 0);
+  const hitCell = map.data[Math.floor((1 + 0.015) / map.cell) * map.nx + Math.floor(1 / map.cell)];
+  check("too close: the object itself is black, right in front of the scanner", isOccupied(hitCell));
+  const side = map.data[Math.floor(1 / map.cell) * map.nx + Math.floor((1 + 0.5) / map.cell)];
+  check("too close: the open space to the side is still white", isFree(side));
+  // The same with the old rule (no status): the space ahead was white.
+  const old = new ScanStore();
+  const oq = old.addPosition(4, 4);
+  for (let a = 0; a <= 180; a += 2) old.add(oq, parseLine(`${a},0,0`), false);
+  const oldMap = old.rebuild(newRoomMap(1), HEADING, false, { x: 3, y: 3 });
+  check("without the status code (old firmware), the same spot is white, as before",
+    isFree(oldMap.data[Math.floor(1.5 / oldMap.cell) * oldMap.nx + Math.floor(1 / oldMap.cell)]));
+  // Take the object away: the next sweep says "nothing found", and it is white again.
+  for (let a = 80; a <= 100; a += 2) s.add(q, parseLine(`${a},0,0,2`), false);
+  s.rebuild(map, HEADING, false, { x: 3, y: 3 });
+  check("object taken away: white again after the next sweep",
+    isFree(map.data[Math.floor(1.5 / map.cell) * map.nx + Math.floor(1 / map.cell)]));
 }
 log();
 

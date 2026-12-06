@@ -16,7 +16,7 @@
 - **This is not full SLAM.** In both the simulator and the real scanner, the position is always known: the code is told it, or the person clicks it. The project does the *mapping* half of SLAM, not the *localization* half.
 - **The real scanner sweeps 180°, not 360°.** It sees half a circle at a time. "Turn 180°" lets you scan the other half by turning it around by hand.
 - **Test numbers are from simulations, not from the real room.** There are no measured accuracy numbers for the real scanner.
-- **Check which changes are live.** The round 4 m map and the new tab order (PR #6) are merged and live. PR #7 (removed objects clear on the next sweep, and no gray speckles between beams) is merged and live. Zoom (PR #8, with the buttons moved onto their own row in PR #9) is merged and live. The latest addition (PR #10: wall dots joined into lines) was **open, not yet merged**, when this was written. If PR #10 hasn't been merged, the walls on the live site are still dotted. Section 7 explains all of these.
+- **Check which changes are live.** The round 4 m map and the new tab order (PR #6) are merged and live. PR #7 (removed objects clear on the next sweep, and no gray speckles between beams) is merged and live. Zoom (PR #8, with the buttons moved onto their own row in PR #9) is merged and live. Wall dots joined into lines (PR #10) is merged and live. The latest fix (PR #11: objects too close to measure) was **open, not yet merged**, when this was written. It also needs the new firmware uploaded to the ESP32. Section 7 explains all of these.
 
 ---
 
@@ -49,7 +49,8 @@ It started as a Python simulation of a small round robot with a spinning laser s
 | 6 Dec 2026 | **Removed objects clear on the next sweep**, **gaps between beams filled** (no gray speckles), README rewritten for the finished project, this briefing added | #7 (merged) |
 | 6 Dec 2026 | **Zoom in and out** on the real-sensor map, for more detail in small spaces | #8 (merged) |
 | 6 Dec 2026 | Zoom buttons moved onto their own row, with the current zoom shown between them | #9 (merged) |
-| 6 Dec 2026 | **Wall dots joined into lines** (unless there's a big jump between them) | #10 (**open, not yet merged**) |
+| 6 Dec 2026 | **Wall dots joined into lines** (unless there's a big jump between them) | #10 (merged) |
+| 6 Dec 2026 | **Objects too close to measure** are no longer painted as empty space; the firmware now sends the sensor's status code | #11 (**open, not yet merged**) |
 
 The owner uploaded the firmware to their own ESP32 between #5 and #6 and confirmed it works.
 
@@ -268,7 +269,7 @@ Real sensors are never perfect. The simulator adds random **Gaussian (bell-curve
 
 **Test 5:** downloading the example floor plan (800 × 640 px) and reading it back gives a 200 × 160 grid with **0 cells different** from the built-in house.
 
-**Overall:** the test file has **90 checks in 10 tests, all passing** (Tests 6–10 are the real-sensor tests in Part 3).
+**Overall:** the test file has **103 checks in 11 tests, all passing** (Tests 6–11 are the real-sensor tests in Part 3).
 
 ### Findings (from the README; keep their meaning)
 1. **The robot can map a whole house on its own.** At 2 cm noise: 100% of the floor seen, 99.3% correct, 0 bumps, 87 scans, about 42 m driven.
@@ -338,7 +339,7 @@ The sensor talks over **I2C** at address **0x29**.
   - After every 2° step it waits **about 40 ms** for the servo to stop shaking. Then it throws away any old reading and waits for a fresh one, giving up after **150 ms**.
 - **Never blocks:** the sweep is written as a non-blocking "state machine". It checks the clock and returns instead of pausing, and **it checks for new commands between every step**, so STOP works within a fraction of a second.
 - **Reading lines:**
-  - One line per reading: `angle_degrees,distance_mm,ok`, for example `90,1234,1`.
+  - One line per reading: `angle_degrees,distance_mm,ok`, for example `90,1234,1`. (PR #11 added a 4th part, the sensor's status code: see section 7.)
   - `ok` = 1 if valid, 0 if not. A bad reading prints a distance of 0, like `60,0,0`.
   - "Bad" means the sensor reported a range error (too far, too dark, a weak signal), or no reading arrived in time.
 - **Speed:** in a timing simulation with a pretend 50 ms sensor, each step took about 91 ms, so **one 0→180° sweep takes roughly 8 seconds**. This is an estimate; it wasn't timed on the real board.
@@ -442,7 +443,7 @@ STATUS,STOPPED
 
 ---
 
-## 7. The newest changes: PRs #6 to #9 (merged), and PR #10 (open when this was written)
+## 7. The newest changes: PRs #6 to #10 (merged), and PR #11 (open when this was written)
 
 ### PR #6
 
@@ -500,7 +501,19 @@ Both were tested in Node and in a headless browser with a pretend ESP32 copying 
 - In the code: `connectWalls` and `sameWall` in `js/scanstore.js`, with the two settings `WALL_JOIN_SPACINGS = 3` and `WALL_JOIN_MIN_M = 0.1`.
 - A rebuild takes about 7 ms with 5 scanner positions (both halves) at the normal zoom, and about 28 ms at the 1 m zoom.
 
-### Real-sensor tests (Tests 6–10, 74 of the 90 checks)
+### PR #11 (objects too close to measure)
+- **The problem:** with an object right in front of the sensor (about 1–2 cm), the map painted that direction white, as if it were empty.
+- **Hardware part:** the VL53L1X can't measure closer than about 4 cm (its minimum range).
+- **Software part (the cause of the white):** the Adafruit library's `distance()` returns −1 for *every* kind of failed reading, so the firmware sent ok = 0, and since PR #7 the website treats ok = 0 as "nothing within 4 m", which is white to the edge.
+- **Firmware fix:** each line now has a 4th part, the sensor's **range status** code: `angle_degrees,distance_mm,ok,status` (for example `90,15,0,13`). The firmware reads the status and distance itself with `VL53L1X_GetRangeStatus` and `VL53L1X_GetDistance`, and always sends the measured distance. ok is still 1 only when the status is 0. A timeout or I2C error sends status 255.
+- **Status codes** (from the library): 0 = valid, 1 = sigma fail, 2 = signal fail (usually nothing within range), **3 = too close, distance clipped**, 4 = out of bounds, 5 = hardware fail, 7 = wrap-around, **13 = minimum range fail**, 255 = no reading in time.
+- **Website fix:** a reading with status **3 or 13** counts as an object right in front of the scanner, at its measured distance but at least 1 cm (`usableReading` in `js/sensor.js`). So it's a black mark at the scanner, with a **gray (unknown) shadow** behind it instead of white. Every other failed reading is still "nothing there" (white), so removed objects still clear on the next sweep.
+- "Latest reading" has a new **Sensor code** row (for example "13: too close"), and Distance says "too close (under 4 cm)".
+- Old firmware (3-part lines) still works, with the old behaviour.
+- Checked: the firmware against the real library headers (syntax) and in the host simulation (it sends `90,15,0,13` for a pretend object 15 mm away, and `0,0,0,2` for open space), and the website in a headless browser with a pretend ESP32.
+- It hasn't been tested on the real sensor yet, so the exact code the owner's sensor gives at 1–2 cm still has to be confirmed. The Sensor code row shows it.
+
+### Real-sensor tests (Tests 6–11, 87 of the 103 checks)
 **Test 6:**
 - line reading: valid readings, ok = 0 readings, `SWEEP_END`, empty lines, the wiring warning, and broken lines treated as messages;
 - chunks joined into whole lines;
@@ -543,6 +556,16 @@ Both were tested in Node and in a headless browser with a pretend ESP32 copying 
 - a single wall dot with open space on both sides stays a single dot;
 - taking a wall away (newest scan wins) also removes its line.
 
+**Test 11 (objects too close to measure):**
+- 4-part lines with a status code, and the old 3-part lines;
+- bad status codes become messages;
+- status 3 and 13 count as too close, and status 2 doesn't;
+- the plain-words names of the codes;
+- a too-close reading becomes a hit at least 1 cm away;
+- on the map, the space behind a too-close object is gray, not white; the object is black; open space to the side stays white;
+- with old firmware the same spot is white, as before;
+- taking the object away makes it white again after the next sweep.
+
 ---
 
 ## 8. Problems solved along the way (good story material)
@@ -577,7 +600,7 @@ Both were tested in Node and in a headless browser with a pretend ESP32 copying 
   - 40 ms settle per step, 300 ms before the first reading;
   - 115200 baud, 50 ms timing budget, long mode, about 4 m range.
 - **Real map:** circle of 4 m radius (PR #6); before that, an 8 × 8 m square.
-- **Tests:** 90 checks in 10 tests, all passing.
+- **Tests:** 103 checks in 11 tests, all passing.
 
 ---
 
