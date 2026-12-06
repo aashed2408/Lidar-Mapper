@@ -118,7 +118,8 @@ Other buttons:
 - **Move scanner:** move the real scanner, click this, then click its new spot on the map.
 - **Flip left/right:** if the map comes out mirrored (a wall on your left shows on the right), click this. The whole map is redrawn the right way round.
 - **Clear map:** deletes everything and puts the scanner back in the middle, facing up.
-- **Download map as PNG:** saves the round map as a picture.
+- **Download map as PNG:** saves the round map as a picture (at the current zoom).
+- **Zoom in + / Zoom out −:** for scanning small spaces. The map can reach 4, 3, 2, 1.5, 1 or 0.5 m from the middle. It always has 160 squares across, so zooming in makes the squares smaller and shows more detail: 5 cm squares at 4 m, 1.25 cm at 1 m, and about 0.6 cm at 0.5 m. The map stays centred on the middle (where the scanner starts), and anything farther away is off the map. Zooming never loses readings: zoom back out and everything is still there.
 
 ## Newest scan wins
 
@@ -286,7 +287,7 @@ The path from the living room to the bedroom was 9.7 m long, compared with 9.0 m
 
 **The website:** open the [live site](https://aashed2408.github.io/Lidar-Mapper/). To run it from your own computer, use a local web server, because browsers block JavaScript modules opened straight from a file.
 
-**The tests** (need Node). They check the simulation, floor plan uploads, the line reading for the real sensor, and "newest scan wins" (73 checks), and write the results to [results/test_results.md](results/test_results.md):
+**The tests** (need Node). They check the simulation, floor plan uploads, the line reading for the real sensor, and "newest scan wins", and zoom (83 checks), and write the results to [results/test_results.md](results/test_results.md):
 
 ```bash
 node tests/test.mjs

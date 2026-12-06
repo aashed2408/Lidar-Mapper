@@ -109,13 +109,17 @@
           <button id="turn180">Turn 180&deg;</button>
           <button id="flip">Flip left/right</button>
           <button id="downloadMap">Download map as PNG</button>
+          <button id="zoomOut">Zoom out &minus;</button>
+          <button id="zoomIn">Zoom in +</button>
         </div>
+        <p class="tip">Zoom in to scan small spaces in more detail. Zooming in makes the map smaller and its squares smaller, so you see more detail. The map stays centred on the middle, where the scanner starts.</p>
         <p id="sensorMessage" class="message"></p>
       </section>
 
       <section class="views centred">
         <div class="view sensorView">
-          <h2>Robot's map (4 m all around the scanner)</h2>
+          <h2>Robot's map (<span id="zoomRadius">4</span> m all around the middle)</h2>
+          <p class="small" id="zoomInfo"></p>
           <canvas id="sensorCanvas" width="600" height="600"></canvas>
         </div>
       </section>

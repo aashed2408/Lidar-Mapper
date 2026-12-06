@@ -3,8 +3,8 @@ import { makeExampleHouse, imageToGrid, worldToRgba, toCell } from "./world.js";
 import { ROBOT_RADIUS } from "./lidar.js";
 import { isFree, isOccupied } from "./mapping.js";
 import { Explorer, inflate, SAFETY_M, planPath, pathLength } from "./explore.js";
-import { parseLine, LineSplitter, readingToBeam, beamEnd, newRoomMap, mapToRgba, ROOM_M, SENSOR_MAX_M,
-  MAP_RADIUS_M, insideCircle } from "./sensor.js";
+import { parseLine, LineSplitter, readingToBeam, beamEnd, newRoomMap, mapToRgba, SENSOR_MAX_M,
+  MAP_RADIUS_M, ZOOM_RADII } from "./sensor.js";
 import { ScanStore } from "./scanstore.js";
 
 const $ = (id) => document.getElementById(id);
@@ -412,7 +412,8 @@ function savePng(png, fileName) {
 
 const sensorCanvas = $("sensorCanvas");
 const CENTRE = { x: MAP_RADIUS_M, y: MAP_RADIUS_M }; // the middle of the round map
-let sensorMap = newRoomMap(); // the map of the room, rebuilt from the store
+let zoomRadius = MAP_RADIUS_M; // zoom: how far the round map reaches from the middle (metres)
+let sensorMap = newRoomMap(zoomRadius); // the map of the room, rebuilt from the store
 const store = new ScanStore();
 let positionId = null;        // which stored position the scanner is at now
 let placing = false;          // true = the next click on the map sets the scanner's position
@@ -450,10 +451,29 @@ function resetScanner() {
   sweepCount = 0;
 }
 
-// Metres -> canvas pixels, for the round map (8 m across).
+// Where the zoomed map's bottom-left corner is, in metres. (Not zoomed: (0, 0).)
+function viewOrigin() {
+  return { x: CENTRE.x - zoomRadius, y: CENTRE.y - zoomRadius };
+}
+
+// Metres -> canvas pixels, for the round map (2 x zoomRadius across).
 function roomToPx(x, y) {
-  const s = sensorCanvas.width / ROOM_M;
-  return [x * s, sensorCanvas.height - y * s];
+  const s = sensorCanvas.width / (2 * zoomRadius); // pixels per metre
+  const o = viewOrigin();
+  return [(x - o.x) * s, sensorCanvas.height - (y - o.y) * s];
+}
+
+// Change the zoom. The map is rebuilt from the stored readings, so nothing is lost.
+function setZoom(radiusM) {
+  zoomRadius = radiusM;
+  sensorMap = newRoomMap(zoomRadius);
+  const k = ZOOM_RADII.indexOf(zoomRadius);
+  $("zoomOut").disabled = k === 0;                       // already zoomed all the way out
+  $("zoomIn").disabled = k === ZOOM_RADII.length - 1;    // already zoomed all the way in
+  $("zoomRadius").textContent = zoomRadius;
+  const squareCm = (sensorMap.cell * 100).toFixed(2).replace(/\.?0+$/, "");
+  $("zoomInfo").textContent = `Each square is ${squareCm} cm. Anything farther than ${zoomRadius} m from the middle is off the map.`;
+  requestSensorDraw();
 }
 
 // Rebuild and redraw at the next animation frame
@@ -463,7 +483,7 @@ function requestSensorDraw() {
   drawPending = true;
   requestAnimationFrame(() => {
     drawPending = false;
-    store.rebuild(sensorMap, headingDeg, flipped);
+    store.rebuild(sensorMap, headingDeg, flipped, viewOrigin());
     drawSensor();
   });
 }
@@ -474,10 +494,10 @@ function drawSensor() {
   ctx.imageSmoothingEnabled = false;
   ctx.clearRect(0, 0, W, H);
 
-  // The map is a circle: 4 m (the sensor's range) all around the middle.
+  // The map is a circle: zoomRadius metres (4 m when not zoomed) all around the middle.
   // Everything below is only drawn inside that circle.
   const [cx, cy] = roomToPx(CENTRE.x, CENTRE.y);
-  const radiusPx = (MAP_RADIUS_M / ROOM_M) * W;
+  const radiusPx = W / 2;
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, radiusPx, 0, 2 * Math.PI);
@@ -493,7 +513,7 @@ function drawSensor() {
   const facing = headingDeg + (turned ? 180 : 0); // where servo 90 degrees points now
   if (pos) {
     const [sx, sy] = roomToPx(pos.x, pos.y);
-    const rangePx = (SENSOR_MAX_M / ROOM_M) * W;
+    const rangePx = (SENSOR_MAX_M / (2 * zoomRadius)) * W;
     // Canvas angles go clockwise because y points down, so we use minus signs.
     const h = (facing * Math.PI) / 180;
 
@@ -618,7 +638,7 @@ function handleLine(line) {
     readingCount++;
     latest = msg;
     // Store it: newest scan wins. A reading with ok = 0 (nothing within 4 m) makes
-    // that direction white to the edge, but never erases a wall seen there.
+    // that direction white to the edge, and replaces whatever was seen there before.
     store.add(positionId, msg, turned);
   }
   requestSensorDraw();
@@ -695,9 +715,10 @@ window.addEventListener("pagehide", () => { if (port) sendCommand("STOP"); });
 sensorCanvas.addEventListener("click", (event) => {
   if (!placing) return;
   const rect = sensorCanvas.getBoundingClientRect();
-  const x = ((event.clientX - rect.left) / rect.width) * ROOM_M;
-  const y = (1 - (event.clientY - rect.top) / rect.height) * ROOM_M;
-  if (!insideCircle(x, y)) return; // only inside the round map
+  const o = viewOrigin();
+  const x = o.x + ((event.clientX - rect.left) / rect.width) * 2 * zoomRadius;
+  const y = o.y + (1 - (event.clientY - rect.top) / rect.height) * 2 * zoomRadius;
+  if (Math.hypot(x - CENTRE.x, y - CENTRE.y) > zoomRadius) return; // only inside the round map
   positionId = store.addPosition(x, y);
   latest = null;
   placing = false;
@@ -735,6 +756,16 @@ $("flip").addEventListener("click", () => {
   requestSensorDraw();
 });
 
+// Zoom in: the next smaller radius. Zoom out: the next bigger one.
+$("zoomIn").addEventListener("click", () => {
+  const k = ZOOM_RADII.indexOf(zoomRadius);
+  if (k < ZOOM_RADII.length - 1) setZoom(ZOOM_RADII[k + 1]);
+});
+$("zoomOut").addEventListener("click", () => {
+  const k = ZOOM_RADII.indexOf(zoomRadius);
+  if (k > 0) setZoom(ZOOM_RADII[k - 1]);
+});
+
 $("downloadMap").addEventListener("click", () => {
   savePng(mapToRgba(sensorMap, 4, true), "lidar_room_map.png"); // round, see-through corners
 });
@@ -757,6 +788,7 @@ for (const radio of document.querySelectorAll('input[name="mode"]')) {
 // The scanner starts in the middle of the map, facing up.
 // Real sensor is the first tab, so draw it straight away.
 resetScanner();
+setZoom(MAP_RADIUS_M);
 setScanState("off");
 sensorMessage("The scanner is in the middle of the map, facing up. Click Connect sensor, then Start.");
 requestSensorDraw();

@@ -12,6 +12,11 @@
 // The beams are 2 degrees apart, so between two neighbouring beams there is a thin
 // wedge that no beam passes through. After the rebuild, those gray gaps are filled
 // in as free (see fillGaps), so open space looks fully white.
+//
+// Zoom: positions are always stored in the full 8 m map's metres (the middle is (4, 4)).
+// A zoomed-in map only covers part of that, so rebuild takes `origin`: the full-map
+// point where the zoomed map's bottom-left corner is. Because the map is rebuilt from
+// the stored readings, zooming in or out never loses anything.
 // This file uses NO browser APIs, so Node can test it.
 
 import { updateMap, isUnknown, FREE_ADD } from "./mapping.js";
@@ -73,7 +78,8 @@ export class ScanStore {
   // Rebuild the map from scratch: reset it to unknown, then add every stored
   // reading with the normal updateMap. Readings under 4 m are hits; the rest
   // (and ok = 0 readings) mark free space up to 4 m (readingToBeam decides this).
-  rebuild(map, headingDeg, flipped) {
+  //   origin: where the map's bottom-left corner is, in full-map metres (see Zoom above).
+  rebuild(map, headingDeg, flipped, origin = { x: 0, y: 0 }) {
     map.data.fill(0);
     // Group the readings by position, so each position is one updateMap call (faster).
     for (const pos of this.positions) {
@@ -85,9 +91,10 @@ export class ScanStore {
         distances.push(beam.distanceM);
         hits.push(beam.hit);
       }
-      if (angles.length > 0) updateMap(map, pos.x, pos.y, angles, distances, hits);
+      // The position measured from the map's own bottom-left corner.
+      if (angles.length > 0) updateMap(map, pos.x - origin.x, pos.y - origin.y, angles, distances, hits);
     }
-    this.fillGaps(map, headingDeg, flipped);
+    this.fillGaps(map, headingDeg, flipped, origin);
     return map;
   }
 
@@ -96,7 +103,7 @@ export class ScanStore {
   // the wedge between them is free up to one cell short of the NEARER of the two
   // readings. Only cells that are still unknown (gray) are filled, so walls and
   // anything the real beams marked are never changed.
-  fillGaps(map, headingDeg, flipped) {
+  fillGaps(map, headingDeg, flipped, origin = { x: 0, y: 0 }) {
     const { nx, ny, cell, data } = map;
     // Group the stored readings by position and Turn 180° state, keyed by servo angle.
     const groups = new Map();
@@ -109,7 +116,8 @@ export class ScanStore {
       for (const [step, r1] of byAngle) {
         const r2 = byAngle.get(step + ANGLE_STEP);
         if (!r2) continue; // no neighbour: nothing to fill
-        const pos = this.positions[r1.positionId];
+        const p = this.positions[r1.positionId];
+        const pos = { x: p.x - origin.x, y: p.y - origin.y }; // measured from the map's corner
         const b1 = this.beamFor(r1, headingDeg, flipped);
         const b2 = this.beamFor(r2, headingDeg, flipped);
         // If either beam hit something, stop one cell short of the nearer hit (like updateMap),

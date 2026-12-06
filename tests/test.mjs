@@ -4,7 +4,7 @@ import { writeFileSync, mkdirSync } from "node:fs";
 import { makeExampleHouse, imageToGrid, worldToRgba, toCell, cellCenter } from "../js/world.js";
 import { Explorer, planPath, pathLength } from "../js/explore.js";
 import { isUnknown, isFree, isOccupied, updateMap } from "../js/mapping.js";
-import { parseLine, LineSplitter, readingToBeam, beamEnd, newRoomMap, mapToRgba } from "../js/sensor.js";
+import { parseLine, LineSplitter, readingToBeam, beamEnd, newRoomMap, mapToRgba, ZOOM_RADII } from "../js/sensor.js";
 import { ScanStore } from "../js/scanstore.js";
 
 const lines = [];      // the lines of the results file
@@ -471,6 +471,82 @@ log();
       isOccupied(flippedMap.data[Math.floor(4 / 0.05) * 160 + Math.floor(3.01 / 0.05)]) &&
       !isOccupied(flippedMap.data[Math.floor(4 / 0.05) * 160 + Math.floor(5.0 / 0.05)]));
   }
+}
+log();
+
+// ---------- Test 9: zoom ----------
+log("## Test 9: Real sensor: zoom");
+log();
+{
+  const HEADING = 90;
+  // A small box: walls 0.5 m away from the scanner in the middle, all the way round
+  // (both halves, using Turn 180°).
+  const s = new ScanStore();
+  const q = s.addPosition(4, 4);
+  for (const turned of [false, true]) {
+    for (let a = 0; a <= 180; a += 2) s.add(q, { angleDeg: a, distanceMm: 500, ok: true }, turned);
+  }
+  // The cell where the beam straight ahead (servo 90 degrees) ends, on a map zoomed to `radius`.
+  const aheadCell = (map, radius) => {
+    const o = { x: 4 - radius, y: 4 - radius };
+    const e = beamEnd(4 - o.x, 4 - o.y, s.beamFor({ angleStep: 90, distanceMm: 500, turned: false }, HEADING, false));
+    return map.data[Math.floor(e.y / map.cell) * map.nx + Math.floor(e.x / map.cell)];
+  };
+  // Count the gray cells inside the walls (closer than 0.45 m), and the black cells.
+  const counts = (map, radius) => {
+    let gray = 0, black = 0, inside = 0;
+    for (let r = 0; r < map.ny; r++) for (let c = 0; c < map.nx; c++) {
+      const d = Math.hypot((c + 0.5) * map.cell - radius, (r + 0.5) * map.cell - radius);
+      const v = map.data[r * map.nx + c];
+      if (isOccupied(v)) black++;
+      if (d < 0.45) { inside++; if (isUnknown(v)) gray++; }
+    }
+    return { gray, black, inside };
+  };
+
+  check("zoom levels go from 4 m (zoomed out) to 0.5 m (zoomed in)",
+    ZOOM_RADII[0] === 4 && ZOOM_RADII[ZOOM_RADII.length - 1] === 0.5);
+  const full = newRoomMap(), zoomed = newRoomMap(1);
+  check("not zoomed: 160 x 160 squares of 5 cm (same as before)", full.nx === 160 && full.ny === 160 && Math.abs(full.cell - 0.05) < 1e-12);
+  check("zoomed to 1 m: still 160 x 160 squares, now 1.25 cm each (4 times more detail)",
+    zoomed.nx === 160 && zoomed.ny === 160 && Math.abs(zoomed.cell - 0.0125) < 1e-12);
+
+  s.rebuild(full, HEADING, false);
+  s.rebuild(zoomed, HEADING, false, { x: 3, y: 3 });
+  const cf = counts(full, 4), cz = counts(zoomed, 1);
+  log(`  Walls 0.5 m away. Not zoomed: ${cf.black} black squares, ${cf.inside} squares inside. Zoomed to 1 m: ${cz.black} black squares, ${cz.inside} squares inside.`);
+  check("the wall straight ahead is occupied, zoomed out and zoomed in", isOccupied(aheadCell(full, 4)) && isOccupied(aheadCell(zoomed, 1)));
+  check("zoomed in, the same room is drawn with many more squares (more detail)", cz.inside > 10 * cf.inside && cz.black > cf.black);
+  check("zoomed in, the inside of the room is fully white (no gray)", cz.gray === 0);
+
+  // The zoomed map must line up with the full map: a wall at a spot on one is a wall at the same spot on the other.
+  let lined = true;
+  for (let a = 0; a <= 180; a += 2) {
+    const e = beamEnd(4, 4, s.beamFor({ angleStep: a, distanceMm: 500, turned: false }, HEADING, false)); // full-map metres
+    const vf = full.data[Math.floor(e.y / full.cell) * 160 + Math.floor(e.x / full.cell)];
+    const vz = zoomed.data[Math.floor((e.y - 3) / zoomed.cell) * 160 + Math.floor((e.x - 3) / zoomed.cell)];
+    if (!isOccupied(vf) || !isOccupied(vz)) lined = false;
+  }
+  check("every wall point is in the same place on the zoomed and not-zoomed maps", lined);
+
+  // Zooming in and back out gives exactly the same map (nothing is lost).
+  const again = s.rebuild(newRoomMap(), HEADING, false);
+  check("zooming in and back out loses nothing (the map is identical)", again.data.every((v, i) => v === full.data[i]));
+
+  // A wall farther away than the zoomed map: only the part inside the map is drawn, as white.
+  const far = new ScanStore();
+  const fq = far.addPosition(4, 4);
+  for (let a = 0; a <= 180; a += 2) far.add(fq, { angleDeg: a, distanceMm: 3000, ok: true }, false);
+  const fz = far.rebuild(newRoomMap(1), HEADING, false, { x: 3, y: 3 });
+  let anyBlack = false;
+  for (const v of fz.data) if (isOccupied(v)) anyBlack = true;
+  const aheadZ = fz.data[Math.floor((4 + 0.9 - 3) / 0.0125) * 160 + Math.floor((4 - 3) / 0.0125)];
+  check("zoomed to 1 m, a wall 3 m away is off the map, and the floor in front of it is white", !anyBlack && isFree(aheadZ));
+
+  // The PNG download is round at every zoom.
+  const png = mapToRgba(zoomed, 1, true);
+  check("download when zoomed: the corners are see-through and the middle is not",
+    png.rgba[3] === 0 && png.rgba[(80 * png.width + 80) * 4 + 3] === 255);
 }
 log();
 
