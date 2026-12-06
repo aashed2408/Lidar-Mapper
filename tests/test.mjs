@@ -305,11 +305,11 @@ log();
     [0, 30, 60, 78, 102, 130, 180].every((a) => isOccupied(endCell(store, map, 4, 4, a, 3000))));
   check("box: 91 directions stored (new readings replaced old ones)", store.readings.size === 91);
 
-  // 2. A failed reading (ok = 0) doesn't erase a stored wall.
+  // 2. Newest wins, even for ok = 0 ("nothing within 4 m"): it replaces the old wall.
   const stored = store.add(p, { angleDeg: 30, distanceMm: 0, ok: false }, false);
   store.rebuild(map, HEADING, false);
-  check("ok = 0: it doesn't replace the stored wall", stored === false && store.readings.size === 91);
-  check("ok = 0: the wall at 3 m is still occupied", isOccupied(endCell(store, map, 4, 4, 30, 3000)));
+  check("ok = 0: it replaces the stored reading for that direction", stored === true && store.readings.size === 91);
+  check("ok = 0: the old wall at 3 m is gone", !isOccupied(endCell(store, map, 4, 4, 30, 3000)));
 
   // Angles are rounded to the nearest 2 degrees: 31 replaces 30 (31/2 = 15.5 rounds to 16 -> 32).
   store.add(p, { angleDeg: 29.4, distanceMm: 2000, ok: true }, false);
@@ -329,9 +329,86 @@ log();
     s.add(q, { angleDeg: 90, distanceMm: 2000, ok: true }, false); // now a box at 2 m
     s.rebuild(m, HEADING, false);
     check("no obstacle, then a box: the box replaces the white", isOccupied(at(6.01)) && !isFree(at(7)));
-    s.add(q, { angleDeg: 90, distanceMm: 0, ok: false }, false);   // a failed reading
+    s.add(q, { angleDeg: 90, distanceMm: 0, ok: false }, false);   // the box is taken away
     s.rebuild(m, HEADING, false);
-    check("then ok = 0 again: the box stays (a failed reading never erases a wall)", isOccupied(at(6.01)));
+    let whiteAgain = true;
+    for (let y = 4.05; y < 7.95; y += 0.05) if (!isFree(at(y))) whiteAgain = false;
+    check("box taken away (ok = 0): white all the way to the edge again", whiteAgain && !isOccupied(at(6.01)));
+  }
+
+  // An object taken away: the dent fills itself in on the next sweep.
+  {
+    const s = new ScanStore(), m = newRoomMap();
+    const q = s.addPosition(4, 4);
+    // Sweep 1: nothing within 4 m, except an object 1 m away between 80 and 100 degrees.
+    for (let a = 0; a <= 180; a += 2) {
+      const obj = a >= 80 && a <= 100;
+      s.add(q, { angleDeg: a, distanceMm: obj ? 1000 : 0, ok: obj }, false);
+    }
+    s.rebuild(m, HEADING, false);
+    const ahead = (d) => m.data[Math.floor((4 + d) / m.cell) * m.nx + 80];
+    check("object: there is a dent (object at 1 m, gray behind it)", isOccupied(ahead(1.01)) && isUnknown(ahead(2)));
+    // Sweep 2: the object is gone, so the sensor sees nothing within 4 m everywhere.
+    for (let a = 0; a <= 180; a += 2) s.add(q, { angleDeg: a, distanceMm: 0, ok: false }, false);
+    s.rebuild(m, HEADING, false);
+    check("object taken away: the dent is white again after the next sweep",
+      !isOccupied(ahead(1.01)) && isFree(ahead(1.01)) && isFree(ahead(2)) && isFree(ahead(3.9)));
+    // Sweep 3: the object is put back. It shows again (the other way round).
+    for (let a = 80; a <= 100; a += 2) s.add(q, { angleDeg: a, distanceMm: 1000, ok: true }, false);
+    s.rebuild(m, HEADING, false);
+    check("object put back: it shows again after the next sweep", isOccupied(ahead(1.01)) && !isFree(ahead(2)));
+  }
+
+  // Gaps between beams: open space is filled fully white, with no gray speckles.
+  {
+    const s = new ScanStore();
+    const q = s.addPosition(4, 4);
+    for (let a = 0; a <= 180; a += 2) s.add(q, { angleDeg: a, distanceMm: 0, ok: false }, false);
+    // Count gray cells in the half circle in front of the scanner (3.9 m, away from the edges).
+    const grayInFront = (m) => {
+      let n = 0;
+      for (let r = 0; r < m.ny; r++) for (let c = 0; c < m.nx; c++) {
+        const dx = (c + 0.5) * m.cell - 4, dy = (r + 0.5) * m.cell - 4;
+        if (dy > 0.1 && Math.hypot(dx, dy) < 3.9 && isUnknown(m.data[r * m.nx + c])) n++;
+      }
+      return n;
+    };
+    // Without the gap filling (only the real beams), to show how many speckles there were.
+    const plain = newRoomMap();
+    const beams = [...s.readings.values()].map((r) => s.beamFor(r, HEADING, false));
+    updateMap(plain, 4, 4, beams.map((b) => b.angleRad), beams.map((b) => b.distanceM), beams.map((b) => b.hit));
+    const filled = s.rebuild(newRoomMap(), HEADING, false);
+    log(`Gaps: ${grayInFront(plain)} gray speckles in open space from the beams alone, ${grayInFront(filled)} after filling the gaps`);
+    check("gaps: open space has gray speckles without filling", grayInFront(plain) > 0);
+    check("gaps: open space is fully white after filling the gaps", grayInFront(filled) === 0);
+
+    // An empty room with walls 3 m away: the gaps fill up to the wall, and the wall stays.
+    const w = new ScanStore();
+    const wq = w.addPosition(4, 4);
+    for (let a = 0; a <= 180; a += 2) w.add(wq, { angleDeg: a, distanceMm: 3000, ok: true }, false);
+    const wm = w.rebuild(newRoomMap(), HEADING, false);
+    let grayInside = 0, freeBeyond = 0;
+    for (let r = 0; r < wm.ny; r++) for (let c = 0; c < wm.nx; c++) {
+      const dx = (c + 0.5) * wm.cell - 4, dy = (r + 0.5) * wm.cell - 4, d = Math.hypot(dx, dy);
+      const v = wm.data[r * wm.nx + c];
+      if (dy > 0.1 && d < 2.85 && isUnknown(v)) grayInside++;
+      if (d > 3.05 && isFree(v)) freeBeyond++;
+    }
+    check("gaps: inside the 3 m walls is fully white", grayInside === 0);
+    check("gaps: nothing beyond the walls is made white", freeBeyond === 0);
+    check("gaps: the walls are still there",
+      [0, 30, 60, 90, 120, 150, 180].every((a) => isOccupied(endCell(w, wm, 4, 4, a, 3000))));
+
+    // Filling only paints gray cells: every cell the real beams made white or black is unchanged.
+    const wb = [...w.readings.values()].map((r) => w.beamFor(r, HEADING, false));
+    const wplain = newRoomMap();
+    updateMap(wplain, 4, 4, wb.map((x) => x.angleRad), wb.map((x) => x.distanceM), wb.map((x) => x.hit));
+    let changed = 0, walls = 0;
+    for (let i = 0; i < wplain.data.length; i++) {
+      if (isOccupied(wplain.data[i])) walls++;
+      if (!isUnknown(wplain.data[i]) && wplain.data[i] !== wm.data[i]) changed++;
+    }
+    check(`gaps: only gray cells are filled (all ${walls} wall cells and every white cell unchanged)`, walls > 0 && changed === 0);
   }
 
   // 3. Turn 180° on and off are kept separately.
