@@ -95,12 +95,22 @@ Image 800 x 640 px -> grid 200 x 160 cells, 0 cells different
 - PASS: box: the old wall at 3 m behind the box is no longer occupied
 - PASS: box: other directions still show the wall at 3 m
 - PASS: box: 91 directions stored (new readings replaced old ones)
-- PASS: ok = 0: it doesn't replace the stored wall
-- PASS: ok = 0: the wall at 3 m is still occupied
+- PASS: ok = 0: it replaces the stored reading for that direction
+- PASS: ok = 0: the old wall at 3 m is gone
 - PASS: angles are rounded to the nearest 2 degrees (29.4 replaces 30)
 - PASS: no obstacle: white all the way to the edge of the 4 m circle, no wall
 - PASS: no obstacle, then a box: the box replaces the white
-- PASS: then ok = 0 again: the box stays (a failed reading never erases a wall)
+- PASS: box taken away (ok = 0): white all the way to the edge again
+- PASS: object: there is a dent (object at 1 m, gray behind it)
+- PASS: object taken away: the dent is white again after the next sweep
+- PASS: object put back: it shows again after the next sweep
+Gaps: 3257 gray speckles in open space from the beams alone, 0 after filling the gaps
+- PASS: gaps: open space has gray speckles without filling
+- PASS: gaps: open space is fully white after filling the gaps
+- PASS: gaps: inside the 3 m walls is fully white
+- PASS: gaps: nothing beyond the walls is made white
+- PASS: gaps: the walls are still there
+- PASS: gaps: only gray cells are filled (all 91 wall cells and every white cell unchanged)
 - PASS: Turn 180°: both readings are kept
 - PASS: Turn 180°: wall 2 m ahead (y = 6) AND 1 m behind (y = 3) are occupied
 - PASS: two positions: one reading each is kept

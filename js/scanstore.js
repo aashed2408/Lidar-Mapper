@@ -8,9 +8,13 @@
 //
 // A "direction" is: which scanner position + servo angle (to the nearest 2 degrees)
 // + whether "Turn 180°" was on.
+//
+// The beams are 2 degrees apart, so between two neighbouring beams there is a thin
+// wedge that no beam passes through. After the rebuild, those gray gaps are filled
+// in as free (see fillGaps), so open space looks fully white.
 // This file uses NO browser APIs, so Node can test it.
 
-import { updateMap } from "./mapping.js";
+import { updateMap, isUnknown, FREE_ADD } from "./mapping.js";
 import { readingToBeam, beamEnd } from "./sensor.js";
 
 export const ANGLE_STEP = 2; // the servo moves 2 degrees per reading
@@ -32,15 +36,13 @@ export class ScanStore {
   // Add one reading taken from position `positionId`.
   //   reading: { angleDeg, distanceMm, ok } from parseLine
   //   turned: true if "Turn 180°" was on
-  // Returns true if it was stored.
+  // Every reading is stored, and the newest one always wins.
   // A reading with ok = 0 usually means "nothing within 4 m", so it makes that
-  // direction free (white) all the way to the edge. But it never replaces a good
-  // reading, because a failed reading shouldn't erase a real wall.
+  // direction free (white) all the way to the edge, and replaces an old wall or
+  // object there. That way, when you take an object away, the next sweep clears it.
   add(positionId, reading, turned) {
     const angleStep = Math.round(reading.angleDeg / ANGLE_STEP) * ANGLE_STEP;
     const key = `${positionId}|${angleStep}|${turned ? 1 : 0}`;
-    const old = this.readings.get(key);
-    if (!reading.ok && old && old.ok) return false; // keep the good reading
     // Delete first, so the newest reading moves to the end of the list.
     this.readings.delete(key);
     this.readings.set(key, {
@@ -85,7 +87,60 @@ export class ScanStore {
       }
       if (angles.length > 0) updateMap(map, pos.x, pos.y, angles, distances, hits);
     }
+    this.fillGaps(map, headingDeg, flipped);
     return map;
+  }
+
+  // Fill the gray gaps between neighbouring beams.
+  // For every two stored beams 2 degrees apart (same position, same Turn 180° state),
+  // the wedge between them is free up to one cell short of the NEARER of the two
+  // readings. Only cells that are still unknown (gray) are filled, so walls and
+  // anything the real beams marked are never changed.
+  fillGaps(map, headingDeg, flipped) {
+    const { nx, ny, cell, data } = map;
+    // Group the stored readings by position and Turn 180° state, keyed by servo angle.
+    const groups = new Map();
+    for (const r of this.readings.values()) {
+      const key = `${r.positionId}|${r.turned ? 1 : 0}`;
+      if (!groups.has(key)) groups.set(key, new Map());
+      groups.get(key).set(r.angleStep, r);
+    }
+    for (const byAngle of groups.values()) {
+      for (const [step, r1] of byAngle) {
+        const r2 = byAngle.get(step + ANGLE_STEP);
+        if (!r2) continue; // no neighbour: nothing to fill
+        const pos = this.positions[r1.positionId];
+        const b1 = this.beamFor(r1, headingDeg, flipped);
+        const b2 = this.beamFor(r2, headingDeg, flipped);
+        // If either beam hit something, stop one cell short of the nearer hit (like updateMap),
+        // so a wall is never painted white. If both saw nothing within 4 m, fill right to the
+        // edge of the round map (plus one cell, so the cells the edge cuts through are white too).
+        const reach = b1.hit || b2.hit ? Math.min(b1.distanceM, b2.distanceM) - cell
+          : Math.min(b1.distanceM, b2.distanceM) + cell;
+        if (reach <= 0) continue;
+        // The two edge directions of the wedge, in counterclockwise order.
+        let u = [Math.cos(b1.angleRad), Math.sin(b1.angleRad)];
+        let v = [Math.cos(b2.angleRad), Math.sin(b2.angleRad)];
+        if (u[0] * v[1] - u[1] * v[0] < 0) [u, v] = [v, u];
+        // Only look at the cells in the box around the wedge.
+        const xs = [pos.x, pos.x + u[0] * reach, pos.x + v[0] * reach];
+        const ys = [pos.y, pos.y + u[1] * reach, pos.y + v[1] * reach];
+        const c0 = Math.max(0, Math.floor(Math.min(...xs) / cell)), c1 = Math.min(nx - 1, Math.floor(Math.max(...xs) / cell));
+        const r0 = Math.max(0, Math.floor(Math.min(...ys) / cell)), rr1 = Math.min(ny - 1, Math.floor(Math.max(...ys) / cell));
+        for (let r = r0; r <= rr1; r++) {
+          for (let c = c0; c <= c1; c++) {
+            const i = r * nx + c;
+            if (!isUnknown(data[i])) continue;
+            // Is the centre of this cell inside the wedge, and closer than `reach`?
+            const dx = (c + 0.5) * cell - pos.x, dy = (r + 0.5) * cell - pos.y;
+            if (dx * dx + dy * dy > reach * reach) continue;
+            if (u[0] * dy - u[1] * dx < 0) continue; // on the wrong side of the first edge
+            if (dx * v[1] - dy * v[0] < 0) continue; // on the wrong side of the second edge
+            data[i] = FREE_ADD; // free
+          }
+        }
+      }
+    }
   }
 
   // Where the stored hits from one position landed, oldest first, for the radar dots.
