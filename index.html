@@ -88,11 +88,12 @@
             <input type="range" id="heading" min="0" max="355" step="5" value="90"></label>
           <p class="tip">The way the sensor points when the servo is at 90&deg;: 0&deg; = right on the map, 90&deg; = up, 180&deg; = left, 270&deg; = down.</p>
           <p class="small">Scanner position: <span id="scannerPos">not set</span></p>
+          <p class="small">Turn 180&deg;: <span id="turnState">off</span> &middot; Flip left/right: <span id="flipState">off</span></p>
         </fieldset>
         <fieldset>
           <legend>Latest reading</legend>
           <table class="stats">
-            <tr><th>Sensor</th><td id="rConnection">Not connected</td></tr>
+            <tr><th>Scanner</th><td id="rConnection" class="scanState">Not connected</td></tr>
             <tr><th>Angle</th><td id="rAngle">-</td></tr>
             <tr><th>Distance</th><td id="rDistance">-</td></tr>
             <tr><th>Readings</th><td id="rCount">0</td></tr>
@@ -101,6 +102,8 @@
         </fieldset>
         <div class="buttons">
           <button id="connect">Connect sensor</button>
+          <button id="startScan" disabled>Start</button>
+          <button id="stopScan" disabled>Stop</button>
           <button id="clearMap">Clear map</button>
           <button id="moveScanner">Move scanner</button>
           <button id="turn180">Turn 180&deg;</button>

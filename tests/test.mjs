@@ -4,7 +4,8 @@ import { writeFileSync, mkdirSync } from "node:fs";
 import { makeExampleHouse, imageToGrid, worldToRgba, toCell, cellCenter } from "../js/world.js";
 import { Explorer, planPath, pathLength } from "../js/explore.js";
 import { isUnknown, isFree, isOccupied, updateMap } from "../js/mapping.js";
-import { parseLine, LineSplitter, readingToBeam, newRoomMap, mapToRgba } from "../js/sensor.js";
+import { parseLine, LineSplitter, readingToBeam, beamEnd, newRoomMap, mapToRgba } from "../js/sensor.js";
+import { ScanStore } from "../js/scanstore.js";
 
 const lines = [];      // the lines of the results file
 let failures = 0;
@@ -231,6 +232,146 @@ log();
   const pixel = (x, y) => png.rgba[((png.height - 1 - Math.floor(y / map.cell * 2)) * png.width + Math.floor(x / map.cell * 2)) * 4];
   check("PNG colours: white free, black wall, gray unknown",
     png.width === 320 && pixel(4, 5) === 255 && pixel(4, 5.51) === 0 && pixel(4, 3) === 128);
+}
+log();
+
+// ---------- Test 7: the Start/Stop status lines ----------
+log("## Test 7: Real sensor: READY and STATUS lines");
+log();
+{
+  check("'READY' means the ESP32 just started", parseLine("READY\r").type === "ready");
+  const sc = parseLine("STATUS,SCANNING");
+  check("'STATUS,SCANNING' is a status: scanning", sc.type === "status" && sc.scanning === true);
+  const st = parseLine("STATUS,STOPPED");
+  check("'STATUS,STOPPED' is a status: stopped", st.type === "status" && st.scanning === false);
+  check("lower case and spaces work too", parseLine("  status,scanning \r").scanning === true);
+  check("STATUS lines are not readings", parseLine("STATUS,SCANNING").type !== "reading");
+  check("other text is a message", parseLine("LiDAR scanner starting").type === "message" &&
+    parseLine("VL53L1X sensor found").type === "message" && parseLine("STATUS").type === "message");
+
+  // A whole start-up conversation, arriving in odd-sized chunks.
+  const text = "LiDAR scanner starting\r\nVL53L1X sensor found\r\nREADY\r\nSTATUS,STOPPED\r\n" +
+    "STATUS,SCANNING\r\n0,1500,1\r\n2,0,0\r\nSWEEP_END\r\nSTATUS,STOPPED\r\n";
+  const sp = new LineSplitter();
+  const types = [];
+  for (let k = 0; k < text.length; k += 5) {
+    for (const line of sp.push(text.slice(k, k + 5))) {
+      const m = parseLine(line);
+      if (m) types.push(m.type === "status" ? `status:${m.scanning ? "scanning" : "stopped"}` : m.type);
+    }
+  }
+  check("a start-up conversation is read line by line without errors",
+    types.join(" ") === "message message ready status:stopped status:scanning reading reading sweepEnd status:stopped");
+}
+log();
+
+// ---------- Test 8: newest scan wins ----------
+log("## Test 8: Real sensor: newest scan wins");
+log();
+{
+  const HEADING = 90;
+  // Is the cell where this stored reading's beam ends occupied?
+  const endCell = (store, map, x, y, angleDeg, mm, turned = false, flipped = false) => {
+    const beam = store.beamFor({ angleStep: angleDeg, distanceMm: mm, turned }, HEADING, flipped);
+    const e = beamEnd(x, y, beam);
+    return map.data[Math.floor(e.y / map.cell) * map.nx + Math.floor(e.x / map.cell)];
+  };
+  // A full sweep from 0 to 180 degrees, every reading at `mm`.
+  const sweep = (store, pos, mm, turned = false, from = 0, to = 180) => {
+    for (let a = from; a <= to; a += 2) store.add(pos, { angleDeg: a, distanceMm: mm, ok: true }, turned);
+  };
+
+  // 1. An empty room, then a box at 1 m between 80 and 100 degrees.
+  const store = new ScanStore();
+  const map = newRoomMap();
+  const p = store.addPosition(4, 4);
+  sweep(store, p, 3000);
+  store.rebuild(map, HEADING, false);
+  check("empty room: the wall at 3 m straight ahead is occupied", isOccupied(endCell(store, map, 4, 4, 90, 3000)));
+  sweep(store, p, 1000, false, 80, 100);
+  store.rebuild(map, HEADING, false);
+  let boxOk = true, wallGone = true;
+  for (let a = 80; a <= 100; a += 2) {
+    if (!isOccupied(endCell(store, map, 4, 4, a, 1000))) boxOk = false;
+    if (isOccupied(endCell(store, map, 4, 4, a, 3000))) wallGone = false;
+  }
+  check("box: the cells at 1 m from 80 to 100 degrees are occupied", boxOk);
+  check("box: the old wall at 3 m behind the box is no longer occupied", wallGone);
+  check("box: other directions still show the wall at 3 m",
+    [0, 30, 60, 78, 102, 130, 180].every((a) => isOccupied(endCell(store, map, 4, 4, a, 3000))));
+  check("box: 91 directions stored (new readings replaced old ones)", store.readings.size === 91);
+
+  // 2. A failed reading (ok = 0) doesn't erase a stored wall.
+  const stored = store.add(p, { angleDeg: 30, distanceMm: 0, ok: false }, false);
+  store.rebuild(map, HEADING, false);
+  check("ok = 0: the reading is not stored", stored === false && store.readings.size === 91);
+  check("ok = 0: the wall at 3 m is still occupied", isOccupied(endCell(store, map, 4, 4, 30, 3000)));
+
+  // Angles are rounded to the nearest 2 degrees: 31 replaces 30 (31/2 = 15.5 rounds to 16 -> 32).
+  store.add(p, { angleDeg: 29.4, distanceMm: 2000, ok: true }, false);
+  check("angles are rounded to the nearest 2 degrees (29.4 replaces 30)", store.readings.size === 91 &&
+    store.readings.get(`${p}|30|0`).distanceMm === 2000);
+
+  // 3. Turn 180° on and off are kept separately.
+  {
+    const s = new ScanStore(), m = newRoomMap();
+    const q = s.addPosition(4, 4);
+    s.add(q, { angleDeg: 90, distanceMm: 2000, ok: true }, false); // ahead, 2 m
+    s.add(q, { angleDeg: 90, distanceMm: 1000, ok: true }, true);  // turned around, 1 m
+    s.rebuild(m, HEADING, false);
+    check("Turn 180°: both readings are kept", s.readings.size === 2);
+    check("Turn 180°: wall 2 m ahead (y = 6) AND 1 m behind (y = 3) are occupied",
+      isOccupied(endCell(s, m, 4, 4, 90, 2000)) && isOccupied(endCell(s, m, 4, 4, 90, 1000, true)));
+  }
+
+  // 4. Two scanner positions are kept separately.
+  {
+    const s = new ScanStore(), m = newRoomMap();
+    const a = s.addPosition(4, 4), b = s.addPosition(2, 2);
+    s.add(a, { angleDeg: 90, distanceMm: 1000, ok: true }, false);
+    s.add(b, { angleDeg: 90, distanceMm: 1000, ok: true }, false);
+    s.add(b, { angleDeg: 90, distanceMm: 1500, ok: true }, false); // newer, from position b only
+    s.rebuild(m, HEADING, false);
+    check("two positions: one reading each is kept", s.readings.size === 2);
+    check("two positions: position A's wall stays, position B's is replaced",
+      isOccupied(endCell(s, m, 4, 4, 90, 1000)) && isOccupied(endCell(s, m, 2, 2, 90, 1500)) &&
+      !isOccupied(endCell(s, m, 2, 2, 90, 1000)));
+  }
+
+  // 5. Clear map removes everything.
+  store.clear();
+  store.rebuild(map, HEADING, false);
+  check("Clear map: no readings, no positions, the map is all unknown",
+    store.readings.size === 0 && store.positions.length === 0 && map.data.every((v) => v === 0));
+
+  // 6. Flip left/right mirrors the rebuilt map (the scanner is at the centre, x = 4 m).
+  {
+    const s = new ScanStore();
+    const q = s.addPosition(4, 4);
+    for (let a = 0; a <= 180; a += 2) {
+      // A lopsided room, so the mirror is easy to see: near on one side, far on the other.
+      s.add(q, { angleDeg: a, distanceMm: 1000 + a * 10, ok: true }, false);
+    }
+    const normal = s.rebuild(newRoomMap(), HEADING, false);
+    const flippedMap = s.rebuild(newRoomMap(), HEADING, true);
+    // Every wall point must land at its mirror image (x -> 8 - x, same y),
+    // and be occupied on the flipped map.
+    let mirrored = true, occupied = true;
+    for (let a = 0; a <= 180; a += 2) {
+      const mm = 1000 + a * 10;
+      const e1 = beamEnd(4, 4, s.beamFor({ angleStep: a, distanceMm: mm, turned: false }, HEADING, false));
+      const e2 = beamEnd(4, 4, s.beamFor({ angleStep: a, distanceMm: mm, turned: false }, HEADING, true));
+      if (Math.abs(e2.x - (8 - e1.x)) > 1e-9 || Math.abs(e2.y - e1.y) > 1e-9) mirrored = false;
+      if (!isOccupied(endCell(s, flippedMap, 4, 4, a, mm, false, true))) occupied = false;
+    }
+    check("Flip: every wall point moves to its mirror image (left <-> right)", mirrored);
+    check("Flip: the mirrored wall points are occupied on the rebuilt map", occupied);
+    // Servo 0 degrees (the near wall, 1 m) is on the right normally, and on the left when flipped.
+    check("Flip: the near wall moves from the right (x = 5 m) to the left (x = 3 m)",
+      isOccupied(endCell(s, normal, 4, 4, 0, 1000)) &&
+      isOccupied(flippedMap.data[Math.floor(4 / 0.05) * 160 + Math.floor(3.01 / 0.05)]) &&
+      !isOccupied(flippedMap.data[Math.floor(4 / 0.05) * 160 + Math.floor(5.0 / 0.05)]));
+  }
 }
 log();
 

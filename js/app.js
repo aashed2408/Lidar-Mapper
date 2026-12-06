@@ -1,9 +1,10 @@
 // Page logic: controls, drawing and animation. This is the only file that touches the page.
 import { makeExampleHouse, imageToGrid, worldToRgba, toCell } from "./world.js";
 import { ROBOT_RADIUS } from "./lidar.js";
-import { isFree, isOccupied, updateMap } from "./mapping.js";
+import { isFree, isOccupied } from "./mapping.js";
 import { Explorer, inflate, SAFETY_M, planPath, pathLength } from "./explore.js";
 import { parseLine, LineSplitter, readingToBeam, beamEnd, newRoomMap, mapToRgba, ROOM_M, SENSOR_MAX_M } from "./sensor.js";
+import { ScanStore } from "./scanstore.js";
 
 const $ = (id) => document.getElementById(id);
 const realCanvas = $("realCanvas");
@@ -405,22 +406,47 @@ function savePng(png, fileName) {
 
 // ---------- Real sensor mode ----------
 // Readings come from the ESP32 over USB (the Web Serial API, Chrome or Edge only).
+// "Newest scan wins": every reading goes into a ScanStore, which keeps only the latest
+// reading in each direction. The map is rebuilt from the store (at most once per frame).
 
 const sensorCanvas = $("sensorCanvas");
-let sensorMap = newRoomMap(); // the map of the room, all unknown at first
-let scanner = null;           // where the scanner is (metres), or null if not set yet
-let placing = true;           // true = the next click on the map sets the scanner's position
+const CENTRE = { x: ROOM_M / 2, y: ROOM_M / 2 }; // the middle of the 8 m x 8 m room
+let sensorMap = newRoomMap(); // the map of the room, rebuilt from the store
+const store = new ScanStore();
+let positionId = null;        // which stored position the scanner is at now
+let placing = false;          // true = the next click on the map sets the scanner's position
 let headingDeg = 90;          // the way the scanner points when the servo is at 90 degrees
+let turned = false;           // true = "Turn 180°" is on
 let flipped = false;          // true = the servo turns the other way (map came out mirrored)
-let dots = [];                // recent hit points, for the radar dots
-let latest = null;            // the latest reading and its beam
+let latest = null;            // the latest reading (for the text and the sweep line)
 let readingCount = 0, sweepCount = 0;
-let port = null;              // the USB serial port, while connected
 let drawPending = false;
-const MAX_DOTS = 182;         // about two sweeps of dots
+
+// The USB connection.
+let port = null;              // the USB serial port, while connected
+let reader = null;            // reads text from the port
+let scanState = "off";        // "off" (not connected), "stopped" or "scanning"
+let startTimer = null;        // checks that the scanner answered START
 
 function sensorMessage(text) {
   $("sensorMessage").textContent = text;
+}
+
+// The scanner's current position (metres).
+function scannerXY() {
+  return store.positions[positionId];
+}
+
+// Put the scanner in the middle of the map, facing straight up, with an empty map.
+function resetScanner() {
+  store.clear();
+  positionId = store.addPosition(CENTRE.x, CENTRE.y);
+  headingDeg = 90;
+  turned = false;
+  placing = false;
+  latest = null;
+  readingCount = 0;
+  sweepCount = 0;
 }
 
 // Metres -> canvas pixels, for the 8 m x 8 m room.
@@ -429,12 +455,14 @@ function roomToPx(x, y) {
   return [x * s, sensorCanvas.height - y * s];
 }
 
-// Redraw at the next animation frame (readings can arrive faster than we need to draw).
+// Rebuild and redraw at the next animation frame
+// (readings arrive faster than we need to draw, so this happens at most once per frame).
 function requestSensorDraw() {
   if (drawPending) return;
   drawPending = true;
   requestAnimationFrame(() => {
     drawPending = false;
+    store.rebuild(sensorMap, headingDeg, flipped);
     drawSensor();
   });
 }
@@ -450,11 +478,13 @@ function drawSensor() {
     sensorMap.nx, sensorMap.ny);
   ctx.drawImage(img, 0, 0, W, H);
 
-  if (scanner) {
-    const [sx, sy] = roomToPx(scanner.x, scanner.y);
+  const pos = scannerXY();
+  const facing = headingDeg + (turned ? 180 : 0); // where servo 90 degrees points now
+  if (pos) {
+    const [sx, sy] = roomToPx(pos.x, pos.y);
     const rangePx = (SENSOR_MAX_M / ROOM_M) * W;
     // Canvas angles go clockwise because y points down, so we use minus signs.
-    const h = (headingDeg * Math.PI) / 180;
+    const h = (facing * Math.PI) / 180;
 
     // The half circle the sensor can see (servo 0 to 180 degrees).
     ctx.strokeStyle = "rgba(0, 160, 60, 0.6)";
@@ -467,12 +497,22 @@ function drawSensor() {
 
     // The radar sweep line, from the scanner to the latest reading.
     if (latest) {
-      const end = beamEnd(scanner.x, scanner.y, latest.beam);
+      const beam = readingToBeam(latest, facing, flipped);
+      const end = beamEnd(pos.x, pos.y, beam);
       const [ex, ey] = roomToPx(end.x, end.y);
       ctx.strokeStyle = "rgba(0, 200, 80, 0.9)";
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
     }
+
+    // The radar dots: the latest hit in each direction from here. Newer dots are brighter.
+    const dots = store.hitPoints(positionId, headingDeg, flipped);
+    dots.forEach((d, k) => {
+      const [px, py] = roomToPx(d.x, d.y);
+      const alpha = 0.25 + 0.75 * ((k + 1) / dots.length);
+      ctx.fillStyle = `rgba(0, 230, 90, ${alpha})`;
+      ctx.beginPath(); ctx.arc(px, py, 3, 0, 2 * Math.PI); ctx.fill();
+    });
 
     // The scanner: a blue circle with an arrow showing which way it faces.
     ctx.fillStyle = "#2f6fde";
@@ -482,24 +522,62 @@ function drawSensor() {
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + 25 * Math.cos(h), sy - 25 * Math.sin(h)); ctx.stroke();
   }
 
-  // The radar dots: newer dots are brighter.
-  dots.forEach((d, k) => {
-    const [px, py] = roomToPx(d.x, d.y);
-    const alpha = 0.25 + 0.75 * ((k + 1) / dots.length);
-    ctx.fillStyle = `rgba(0, 230, 90, ${alpha})`;
-    ctx.beginPath(); ctx.arc(px, py, 3, 0, 2 * Math.PI); ctx.fill();
-  });
-
   // The text next to the map.
-  $("rAngle").textContent = latest ? `${latest.reading.angleDeg}°` : "-";
+  $("rAngle").textContent = latest ? `${latest.angleDeg}°` : "-";
   $("rDistance").textContent = !latest ? "-"
-    : latest.reading.ok ? `${(latest.reading.distanceMm / 1000).toFixed(2)} m` : "no reading";
+    : latest.ok ? `${(latest.distanceMm / 1000).toFixed(2)} m` : "no reading";
   $("rCount").textContent = readingCount;
   $("rSweeps").textContent = sweepCount;
   $("headingVal").textContent = headingDeg;
   $("heading").value = headingDeg;
-  $("scannerPos").textContent = scanner
-    ? `(${scanner.x.toFixed(2)} m, ${scanner.y.toFixed(2)} m)` : "not set";
+  $("turnState").textContent = turned ? "on" : "off";
+  $("flipState").textContent = flipped ? "on" : "off";
+  $("scannerPos").textContent = pos ? `(${pos.x.toFixed(2)} m, ${pos.y.toFixed(2)} m)` : "not set";
+}
+
+// Show the scanner's state, and turn the buttons on or off to match.
+function setScanState(state) {
+  scanState = state;
+  const label = { off: "Not connected", stopped: "Stopped (resting)", scanning: "Scanning" }[state];
+  $("rConnection").textContent = label;
+  $("rConnection").className = "scanState " + state;
+  const connected = state !== "off";
+  $("connect").textContent = connected ? "Disconnect" : "Connect sensor";
+  $("connect").disabled = !("serial" in navigator);
+  $("startScan").disabled = !connected;
+  $("stopScan").disabled = !connected;
+  if (state === "scanning") stopWaitingForStart();
+}
+
+// Send one command (like "START") to the ESP32, as one line.
+async function sendCommand(text) {
+  if (!port || !port.writable) return;
+  const writer = port.writable.getWriter();
+  try {
+    await writer.write(new TextEncoder().encode(text + "\n"));
+  } finally {
+    writer.releaseLock();
+  }
+}
+
+function stopWaitingForStart() {
+  clearTimeout(startTimer);
+  startTimer = null;
+}
+
+// Start: send START. If no STATUS,SCANNING comes back in 2 seconds, try once more.
+async function startScanning() {
+  stopWaitingForStart();
+  sensorMessage("Starting...");
+  await sendCommand("START");
+  startTimer = setTimeout(async () => {
+    if (scanState === "scanning" || !port) return;
+    await sendCommand("START"); // one more try
+    startTimer = setTimeout(() => {
+      if (scanState === "scanning" || !port) return;
+      sensorMessage("Scanner not responding. Unplug the USB, plug it back in, and connect again.");
+    }, 2000);
+  }, 2000);
 }
 
 // Handle one line from the ESP32.
@@ -508,22 +586,20 @@ function handleLine(line) {
   if (!msg) return;
   if (msg.type === "message") {
     sensorMessage("ESP32 says: " + msg.text);
+  } else if (msg.type === "ready") {
+    // The ESP32 has just (re)started, so it is resting, not scanning.
+    setScanState("stopped");
+    sensorMessage("Scanner ready. Click Start to begin scanning.");
+  } else if (msg.type === "status") {
+    setScanState(msg.scanning ? "scanning" : "stopped");
+    sensorMessage(msg.scanning ? "Scanning." : "Stopped. The scanner is resting at 90°.");
   } else if (msg.type === "sweepEnd") {
     sweepCount++;
   } else {
     readingCount++;
-    const beam = readingToBeam(msg, headingDeg, flipped);
-    latest = { reading: msg, beam };
-    if (!scanner) {
-      sensorMessage("Readings are arriving. Click the map to show where the scanner is.");
-    } else {
-      // Add this one reading to the map with the same updateMap the simulation uses.
-      updateMap(sensorMap, scanner.x, scanner.y, [beam.angleRad], [beam.distanceM], [beam.hit]);
-      if (beam.hit) {
-        dots.push(beamEnd(scanner.x, scanner.y, beam));
-        if (dots.length > MAX_DOTS) dots.shift();
-      }
-    }
+    latest = msg;
+    // Store it: newest scan wins. Readings with ok = 0 are not stored.
+    store.add(positionId, msg, turned);
   }
   requestSensorDraw();
 }
@@ -532,7 +608,7 @@ function handleLine(line) {
 async function readFromPort() {
   const decoder = new TextDecoderStream();
   const piped = port.readable.pipeTo(decoder.writable).catch(() => {});
-  const reader = decoder.readable.getReader();
+  reader = decoder.readable.getReader();
   const splitter = new LineSplitter();
   try {
     while (true) {
@@ -544,16 +620,29 @@ async function readFromPort() {
     sensorMessage("The sensor stopped sending (was the USB cable unplugged?). Click Connect sensor to try again.");
   } finally {
     reader.releaseLock();
+    reader = null;
     await piped;
     try { await port.close(); } catch (err) { /* already closed */ }
     port = null;
-    $("rConnection").textContent = "Not connected";
-    $("connect").disabled = false;
+    stopWaitingForStart();
+    setScanState("off");
   }
+}
+
+// Disconnect: send STOP first, then close the port.
+async function disconnect() {
+  stopWaitingForStart();
+  try { await sendCommand("STOP"); } catch (err) { /* the port may already be gone */ }
+  if (reader) await reader.cancel(); // ends readFromPort, which closes the port
+  sensorMessage("Disconnected.");
 }
 
 $("connect").addEventListener("click", async () => {
   if (!("serial" in navigator)) return;
+  if (port) {
+    await disconnect();
+    return;
+  }
   try {
     // The browser shows a list of USB devices. Pick the ESP32 (CP2102 / "USB to UART").
     port = await navigator.serial.requestPort();
@@ -564,38 +653,46 @@ $("connect").addEventListener("click", async () => {
     else sensorMessage("Could not open the USB port. Close the Arduino Serial Monitor (only one program can use it) and try again.");
     return;
   }
-  $("rConnection").textContent = "Connected";
-  $("connect").disabled = true;
-  sensorMessage(scanner ? "Connected. The ESP32 restarts, waits 5 seconds, then starts sweeping."
-    : "Connected. Now click the map to show where the scanner is.");
+  setScanState("stopped");
+  sensorMessage("Connected. Click Start to begin scanning.");
   readFromPort();
+  // Ask what the scanner is doing. (Opening the port can restart the ESP32,
+  // in which case it sends READY when it is ready.)
+  sendCommand("STATUS");
 });
 
-// Click the map to set (or move) the scanner's position.
+$("startScan").addEventListener("click", () => { if (port) startScanning(); });
+$("stopScan").addEventListener("click", () => {
+  if (!port) return;
+  stopWaitingForStart();
+  sendCommand("STOP");
+});
+
+// When the page is closed or left, try to stop the scanner.
+window.addEventListener("pagehide", () => { if (port) sendCommand("STOP"); });
+
+// Click the map to set the scanner's new position (after "Move scanner").
 sensorCanvas.addEventListener("click", (event) => {
   if (!placing) return;
   const rect = sensorCanvas.getBoundingClientRect();
   const x = ((event.clientX - rect.left) / rect.width) * ROOM_M;
   const y = (1 - (event.clientY - rect.top) / rect.height) * ROOM_M;
   if (x <= 0 || x >= ROOM_M || y <= 0 || y >= ROOM_M) return;
-  scanner = { x, y };
+  positionId = store.addPosition(x, y);
+  latest = null;
   placing = false;
-  sensorMessage("Scanner placed. Set which way it faces with the slider.");
+  sensorMessage("Scanner moved. The readings from the old spot stay on the map.");
   requestSensorDraw();
 });
 
 $("heading").addEventListener("input", () => {
   headingDeg = Number($("heading").value);
-  requestSensorDraw();
+  requestSensorDraw(); // the whole map is redrawn with the new direction
 });
 
 $("clearMap").addEventListener("click", () => {
-  sensorMap = newRoomMap();
-  dots = [];
-  latest = null;
-  readingCount = 0;
-  sweepCount = 0;
-  sensorMessage("Map cleared.");
+  resetScanner();
+  sensorMessage("Map cleared. The scanner is back in the middle, facing up.");
   requestSensorDraw();
 });
 
@@ -605,15 +702,16 @@ $("moveScanner").addEventListener("click", () => {
 });
 
 $("turn180").addEventListener("click", () => {
-  headingDeg = (headingDeg + 180) % 360;
-  sensorMessage(`Turned 180°. The scanner now faces ${headingDeg}°. Turn the real scanner around too.`);
+  turned = !turned;
+  sensorMessage(turned ? "Turn 180° is on. Turn the real scanner around too."
+    : "Turn 180° is off. Turn the real scanner back too.");
   requestSensorDraw();
 });
 
 $("flip").addEventListener("click", () => {
   flipped = !flipped;
-  sensorMessage(flipped ? "Flipped: the servo now counts the other way. Click Clear map to start again."
-    : "Flipped back to normal. Click Clear map to start again.");
+  sensorMessage(flipped ? "Flipped: the servo now counts the other way. The map was redrawn."
+    : "Flipped back to normal. The map was redrawn.");
   requestSensorDraw();
 });
 
@@ -630,11 +728,15 @@ for (const radio of document.querySelectorAll('input[name="mode"]')) {
     if (sensorMode) {
       running = false; // pause the simulation while we use the real sensor
       drawAll();
-      if (!scanner) sensorMessage("Click the map to show where the scanner is, then click Connect sensor.");
+      if (!port) sensorMessage("The scanner is in the middle of the map, facing up. Click Connect sensor, then Start.");
       requestSensorDraw();
     }
   });
 }
+
+// The scanner starts in the middle of the map, facing up.
+resetScanner();
+setScanState("off");
 
 // No Web Serial (Firefox, Safari, phones): explain, and turn off the Connect button.
 if (!("serial" in navigator)) {

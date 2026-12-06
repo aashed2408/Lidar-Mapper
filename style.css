@@ -65,7 +65,12 @@ button:disabled { background: #9aa4b5; cursor: default; }
   border-radius: 4px;
   image-rendering: pixelated;
 }
-#realCanvas, #mapCanvas { cursor: crosshair; }
+/* A crosshair over the maps, drawn black with a white outline.
+   (The system crosshair on Windows inverts the colours under it, so it
+   disappears over the middle-gray "unknown" areas of the map.) */
+#realCanvas, #mapCanvas, #sensorCanvas {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cg stroke-linecap='square'%3E%3Cpath d='M12 1v8M12 15v8M1 12h8M15 12h8' stroke='white' stroke-width='3'/%3E%3Cpath d='M12 1v8M12 15v8M1 12h8M15 12h8' stroke='black' stroke-width='1'/%3E%3C/g%3E%3C/svg%3E") 12 12, crosshair;
+}
 
 .results { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 16px; align-items: flex-start; }
 .stats { border-collapse: collapse; background: white; border-radius: 8px; min-width: 240px; }
@@ -83,7 +88,10 @@ button:disabled { background: #9aa4b5; cursor: default; }
 
 /* Real sensor mode */
 .sensorView { max-width: 600px; }
-#sensorCanvas { cursor: crosshair; background: #808080; }
+#sensorCanvas { background: #808080; }
+.scanState { font-weight: 700; }
+.scanState.scanning { color: #1a8a3a; }
+.scanState.stopped { color: #2f6fde; }
 
 @media (max-width: 760px) {
   .views { flex-direction: column; }

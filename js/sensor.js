@@ -19,12 +19,19 @@ export function newRoomMap() {
 // Read one line from the ESP32. Returns one of:
 //   { type: "reading", angleDeg, distanceMm, ok }   for "90,1234,1"
 //   { type: "sweepEnd" }                            for "SWEEP_END"
+//   { type: "ready" }                               for "READY" (the ESP32 just started)
+//   { type: "status", scanning: true }              for "STATUS,SCANNING"
+//   { type: "status", scanning: false }             for "STATUS,STOPPED"
 //   { type: "message", text }                       for any other text
 //   null                                            for an empty line
 export function parseLine(line) {
   const text = String(line).trim();
   if (text === "") return null;
-  if (text === "SWEEP_END") return { type: "sweepEnd" };
+  const upper = text.toUpperCase();
+  if (upper === "SWEEP_END") return { type: "sweepEnd" };
+  if (upper === "READY") return { type: "ready" };
+  if (upper === "STATUS,SCANNING") return { type: "status", scanning: true };
+  if (upper === "STATUS,STOPPED") return { type: "status", scanning: false };
 
   const parts = text.split(",");
   if (parts.length === 3) {

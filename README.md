@@ -27,7 +27,7 @@ From [results/test_results.md](results/test_results.md) (example house, seed 42)
 
 A* from (1.0, 3.0) to the Bedroom (9.0, 7.2): 9.74 m (straight line: 9.04 m), never closer than 21 cm to a wall.
 
-The tests also check the real-sensor code (Test 6): reading the ESP32's lines, joining lines split across USB chunks, turning angles and distances into beams, and building a map from a pretend sweep.
+The tests also check the real-sensor code. Test 6 covers reading the ESP32's lines, joining lines split across USB chunks, turning angles and distances into beams, and building a map from a pretend sweep. Test 7 covers the `READY` and `STATUS` lines. Test 8 covers "newest scan wins": a box replacing the wall behind it, failed readings, Turn 180°, two scanner positions, Clear map and Flip.
 
 ### Findings
 
@@ -95,16 +95,29 @@ The website has a **Real sensor** mode. A laser distance sensor on a servo sweep
 ### How to run it
 
 1. **Upload the code.** Open [firmware/lidar_scanner/lidar_scanner.ino](firmware/lidar_scanner/lidar_scanner.ino) in the Arduino IDE. The guide at the top of the file explains how to add the ESP32 board, install the `Adafruit_VL53L1X` and `ESP32Servo` libraries, and upload.
-2. **Attach the servo arm.** After the upload, the servo turns to 90 degrees and waits 5 seconds. Attach the arm with the sensor pointing straight ahead.
-3. **Check it in the Serial Monitor (115200 baud).** You should see lines like `90,1234,1` (angle, distance in mm, 1 = good reading) and `SWEEP_END` after each sweep. If you see "sensor not found", check the wiring. **Close the Serial Monitor afterwards**, because only one program can use the USB port at a time.
+2. **Attach the servo arm.** After the upload, the servo goes to its **resting position**: 90 degrees, pointing straight ahead. Attach the arm with the sensor pointing straight ahead. The scanner then waits. It does not sweep until it is told to start.
+3. **Check it in the Serial Monitor** (115200 baud, line ending "Newline"). Press the EN button on the ESP32 and you should see `READY` and `STATUS,STOPPED`. Type `START` and press Enter to see lines like `90,1234,1` (angle, distance in mm, 1 = good reading), with `SWEEP_END` after each sweep. Type `STOP` to stop it. If you see "sensor not found", check the wiring. **Close the Serial Monitor afterwards**, because only one program can use the USB port at a time.
 4. **Open the website in Chrome or Edge on a computer** (Web Serial does not work in Firefox, Safari or on phones). Choose **Real sensor** at the top.
-5. **Click the map** where the scanner is in your room, and use the **Scanner faces** slider to set the way it points when the servo is at 90 degrees (90 = up on the map).
-6. **Click Connect sensor** and pick the ESP32 (it may be called "CP2102" or "USB to UART"). The ESP32 restarts, waits 5 seconds, and starts sweeping. Green dots appear as the beam sweeps, like a radar.
-7. To map more of the room:
-   - **Turn 180°:** turn the real scanner around, then click this to scan the other half.
-   - **Move scanner:** move the real scanner, click this, then click its new spot on the map.
-   - **Flip left/right:** if the map comes out mirrored (a wall on your left shows on the right), click this, then **Clear map**.
+5. **The scanner starts in the middle of the map, facing up**, so you don't have to click first. Put the real scanner where you want the middle of the map to be. If the sensor doesn't point "up" on the map, use the **Scanner faces** slider: it sets the way the sensor points when the servo is at 90 degrees (90 = up on the map).
+6. **Click Connect sensor** and pick the ESP32 (it may be called "CP2102" or "USB to UART"). The status shows **Stopped (resting)**.
+7. **Click Start.** The status changes to **Scanning**, and green dots appear as the beam sweeps, like a radar. **Click Stop** to stop. The servo goes back to its resting position (90 degrees). Start and Stop only work while the sensor is connected. If the scanner doesn't answer Start, the page tries once more, then tells you to unplug the USB, plug it back in and connect again.
+8. **Click Disconnect** when you are done. The page sends Stop first, so the scanner always ends at rest. It also tries to send Stop if you close the page.
+9. To map more of the room:
+   - **Turn 180°:** turn the real scanner around, then click this to scan the other half. Click it again to switch it back off.
+   - **Move scanner:** move the real scanner, click this, then click its new spot on the map. The readings from the old spot stay on the map.
+   - **Flip left/right:** if the map comes out mirrored (a wall on your left shows on the right), click this. The whole map is redrawn the right way round.
+   - **Clear map** deletes everything and puts the scanner back in the middle, facing up.
    - **Download map as PNG** saves the map.
+
+### Newest scan wins
+
+The map shows what the room looks like **now**, not everything the sensor has ever seen. If you scan an empty room and then put a box in front of the scanner, the next sweep shows the box, and the old wall behind it disappears from the map.
+
+How it works: for every direction, the page keeps only the **latest good reading**. A "direction" means the scanner position, the servo angle (to the nearest 2 degrees) and whether Turn 180° is on. When a new reading arrives for the same direction, it replaces the old one. Then the page clears the map and rebuilds it from the stored readings with the same `updateMap` code as the simulation, at most once per screen frame so it stays fast. A few details:
+- A failed reading (ok = 0) doesn't replace anything, so a glitch can't erase a real wall. Directions that only ever gave failed readings stay gray.
+- Readings from other scanner positions stay until a newer reading from the same position and direction replaces them.
+- Each reading's direction is worked out again on every rebuild, so changing the **Scanner faces** slider or **Flip left/right** redraws the whole map correctly.
+- The radar dots follow the same rule: one dot per direction, the newest.
 
 Tips: walls show as black dotted lines because the beams are 2 degrees apart and spread out further away. Glass, mirrors, shiny and very dark surfaces can give bad readings. If the ESP32 keeps restarting when the servo moves, the USB port may not give enough power: try another port or a powered USB hub.
 
