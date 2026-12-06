@@ -44,7 +44,7 @@ A VL53L1X laser distance sensor sits on a small servo motor. The servo turns it 
 ## How it works
 
 1. **The ESP32** moves the servo 2°, waits about 40 ms for it to stop shaking, and then takes one reading from the sensor.
-2. **It sends one line of text per reading** over USB at 115200 baud: `angle_degrees,distance_mm,ok`. For example, `90,1234,1` means 1.234 m straight ahead, and the reading is good. `ok` is 0 if the sensor couldn't measure, usually because nothing was within range. After each sweep it sends `SWEEP_END`.
+2. **It sends one line of text per reading** over USB at 115200 baud: `angle_degrees,distance_mm,ok,status`. For example, `90,1234,1,0` means 1.234 m straight ahead, and the reading is good. `ok` is 0 if the sensor couldn't measure. `status` is the sensor's own code saying why: for example 2 usually means nothing was within range, and 3 or 13 mean something is too close to measure. After each sweep it sends `SWEEP_END`. (Older firmware leaves out `,status`, and the website still understands it.)
 3. **The website** reads the lines with the Web Serial API. It turns degrees into radians and millimetres into metres, and works out each beam's direction from the way the scanner faces.
 4. **The same `updateMap` function as the simulation** turns each reading into the map:
    - the squares the beam passed through become "more free";
@@ -160,6 +160,7 @@ When two dots are joined, the floor in front of the line is filled white right u
 
 - **Wall corners can be slightly cut or rounded.** The beams are 2° apart and spread out with distance (3 m away, neighbouring beams land about 10 cm apart), and a wall line is drawn straight from one dot to the next. A wall seen almost edge-on can have dots too far apart to be joined, so it may still look dotted.
 - **Some surfaces give bad readings.** Glass, mirrors, shiny and very dark surfaces can confuse the sensor.
+- **Objects closer than about 4 cm can't be measured.** That's the sensor's minimum range. When the sensor reports that something is too close (status 3 or 13), the map marks an object right in front of the scanner and leaves the space behind it gray (unknown), instead of painting it white. "Latest reading" shows "too close" and the sensor's code. This needs the current firmware uploaded to the ESP32.
 - **If the ESP32 keeps restarting when the servo moves,** the USB port may not give enough power. Try another port or a powered USB hub.
 - **If no port shows up in the Arduino IDE,** try another USB cable (many only charge), or install the CP210x driver from silabs.com.
 
@@ -297,7 +298,7 @@ The path from the living room to the bedroom was 9.7 m long, compared with 9.0 m
 
 **The website:** open the [live site](https://aashed2408.github.io/Lidar-Mapper/). To run it from your own computer, use a local web server, because browsers block JavaScript modules opened straight from a file.
 
-**The tests** (need Node). They check the simulation, floor plan uploads, the line reading for the real sensor, "newest scan wins", zoom, and joining the wall dots (90 checks), and write the results to [results/test_results.md](results/test_results.md):
+**The tests** (need Node). They check the simulation, floor plan uploads, the line reading for the real sensor, "newest scan wins", zoom, joining the wall dots, and objects too close to measure (103 checks), and write the results to [results/test_results.md](results/test_results.md):
 
 ```bash
 node tests/test.mjs

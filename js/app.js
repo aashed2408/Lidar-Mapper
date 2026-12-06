@@ -4,7 +4,7 @@ import { ROBOT_RADIUS } from "./lidar.js";
 import { isFree, isOccupied } from "./mapping.js";
 import { Explorer, inflate, SAFETY_M, planPath, pathLength } from "./explore.js";
 import { parseLine, LineSplitter, readingToBeam, beamEnd, newRoomMap, mapToRgba, SENSOR_MAX_M,
-  MAP_RADIUS_M, ZOOM_RADII } from "./sensor.js";
+  MAP_RADIUS_M, ZOOM_RADII, usableReading, isTooClose, statusText } from "./sensor.js";
 import { ScanStore } from "./scanstore.js";
 
 const $ = (id) => document.getElementById(id);
@@ -529,7 +529,7 @@ function drawSensor() {
 
     // The radar sweep line, from the scanner to the latest reading.
     if (latest) {
-      const beam = readingToBeam(latest, facing, flipped);
+      const beam = readingToBeam(usableReading(latest), facing, flipped); // too close: a short line
       const end = beamEnd(pos.x, pos.y, beam);
       const [ex, ey] = roomToPx(end.x, end.y);
       ctx.strokeStyle = "rgba(0, 200, 80, 0.9)";
@@ -565,7 +565,10 @@ function drawSensor() {
   // The text next to the map.
   $("rAngle").textContent = latest ? `${latest.angleDeg}°` : "-";
   $("rDistance").textContent = !latest ? "-"
+    : isTooClose(latest) ? "too close (under 4 cm)"
     : latest.ok ? `${(latest.distanceMm / 1000).toFixed(2)} m` : "no reading";
+  // The sensor's own code for the reading (newer firmware only).
+  $("rStatus").textContent = latest ? statusText(latest.status) : "-";
   $("rCount").textContent = readingCount;
   $("rSweeps").textContent = sweepCount;
   $("headingVal").textContent = headingDeg;

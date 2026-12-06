@@ -146,4 +146,20 @@ Gaps: 3257 gray speckles in open space from the beams alone, 0 after filling the
 - PASS: a single wall dot with open space either side stays a single dot
 - PASS: wall taken away: its line is gone after the next sweep
 
+## Test 11: Real sensor: an object too close to measure
+
+- PASS: '90,1234,1,0' is a valid reading with status 0
+- PASS: '90,15,0,13' is a too-close reading (status 13)
+- PASS: status 3 (distance clipped) also counts as too close
+- PASS: '90,0,0,2' (nothing found) is not too close
+- PASS: old 3-part lines still work, with no status
+- PASS: a bad status turns the line into a message
+- PASS: status codes are explained in plain words
+- PASS: a too-close reading becomes a hit 1 cm away (at least)
+- PASS: too close: the space behind the object is NOT white (it is gray: unknown)
+- PASS: too close: the object itself is black, right in front of the scanner
+- PASS: too close: the open space to the side is still white
+- PASS: without the status code (old firmware), the same spot is white, as before
+- PASS: object taken away: white again after the next sweep
+
 All checks passed.

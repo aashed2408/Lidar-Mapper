@@ -5,9 +5,17 @@
   in 2-degree steps, over and over. After each step the ESP32 takes one distance
   reading and sends it to the laptop over USB as one line of text:
 
-      angle_degrees,distance_mm,ok        for example:  90,1234,1
+      angle_degrees,distance_mm,ok,status     for example:  90,1234,1,0
 
-  ok = 1 if the reading is valid, 0 if not. After each sweep it sends:  SWEEP_END
+  ok = 1 if the reading is valid, 0 if not.
+  status is the sensor's own "range status" code, which says WHY a reading failed:
+    0 = valid        2 = signal fail (usually nothing within range)
+    3 = closer than the sensor's minimum range (about 4 cm), distance clipped
+    13 = minimum range fail (something is right in front of the sensor)
+    255 = no reading in time
+  (Other codes are other kinds of failures.) The website uses 3 and 13 to show an
+  object that is too close, instead of treating it as empty space.
+  After each sweep it sends:  SWEEP_END
   When you send STOP, it stops and goes back to its resting position: the servo
   at 90 degrees, pointing straight ahead.
   The LiDAR Mapper website ("Real sensor" mode) sends the commands, reads the lines
@@ -55,7 +63,7 @@
   2. Press the EN (reset) button on the ESP32. You should see READY and then
      STATUS,STOPPED.
   3. Type START in the box at the top and press Enter. You should see
-     STATUS,SCANNING, then lines like "90,1234,1", and SWEEP_END after each sweep.
+     STATUS,SCANNING, then lines like "90,1234,1,0", and SWEEP_END after each sweep.
   4. Type STOP and press Enter. The servo should stop straight away, go back to
      90 degrees, and you should see STATUS,STOPPED.
   5. Type STATUS and press Enter to see what it is doing.
@@ -157,13 +165,20 @@ void checkForCommands() {
   }
 }
 
-// Send one reading: angle_degrees,distance_mm,ok
-void sendReading(int mm, bool ok) {
+// The sensor's "no reading in time" code (not a real sensor code).
+const int STATUS_TIMEOUT = 255;
+
+// Send one reading: angle_degrees,distance_mm,ok,status
+// The distance is sent even when the reading is not valid, so you can see what
+// the sensor measured.
+void sendReading(int mm, bool ok, int status) {
   Serial.print(angle);
   Serial.print(",");
-  Serial.print(ok ? mm : 0);
+  Serial.print(mm);
   Serial.print(",");
-  Serial.println(ok ? 1 : 0);
+  Serial.print(ok ? 1 : 0);
+  Serial.print(",");
+  Serial.println(status);
 }
 
 // Go to the next angle. At the end of a sweep, send SWEEP_END and turn around.
@@ -194,14 +209,22 @@ void scanStep() {
 
   // Waiting for the sensor.
   if (sensor.dataReady()) {
-    // distance() gives -1 if the sensor says the reading is bad
-    // (too far, too dark, or a weak signal).
-    int mm = sensor.distance();
+    // Read the range status (why a reading failed) and the distance.
+    // (The library's distance() gives just -1 for every kind of failure,
+    // so we read both ourselves.)
+    uint8_t status = STATUS_TIMEOUT;
+    uint16_t mm = 0;
+    bool readOk = sensor.VL53L1X_GetRangeStatus(&status) == 0 &&
+                  sensor.VL53L1X_GetDistance(&mm) == 0;
     sensor.clearInterrupt();
-    sendReading(mm, mm > 0);
+    if (!readOk) {
+      sendReading(0, false, STATUS_TIMEOUT); // could not talk to the sensor
+    } else {
+      sendReading(mm, status == 0 && mm > 0, status); // valid only if status is 0
+    }
     nextStep();
   } else if (now - stepStart > (unsigned long)READING_TIMEOUT_MS) {
-    sendReading(0, false); // no reading in time
+    sendReading(0, false, STATUS_TIMEOUT); // no reading in time
     nextStep();
   }
 }

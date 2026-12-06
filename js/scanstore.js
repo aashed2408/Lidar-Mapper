@@ -22,7 +22,7 @@
 // This file uses NO browser APIs, so Node can test it.
 
 import { updateMap, isUnknown, isOccupied, FREE_ADD, OCC_ADD } from "./mapping.js";
-import { readingToBeam, beamEnd } from "./sensor.js";
+import { readingToBeam, beamEnd, usableReading } from "./sensor.js";
 
 export const ANGLE_STEP = 2; // the servo moves 2 degrees per reading
 
@@ -55,7 +55,10 @@ export class ScanStore {
   // A reading with ok = 0 usually means "nothing within 4 m", so it makes that
   // direction free (white) all the way to the edge, and replaces an old wall or
   // object there. That way, when you take an object away, the next sweep clears it.
-  add(positionId, reading, turned) {
+  // But if the sensor says something is too close to measure (status 3 or 13), it is
+  // stored as an object right in front of the scanner, not as empty space.
+  add(positionId, raw, turned) {
+    const reading = usableReading(raw);
     const angleStep = Math.round(reading.angleDeg / ANGLE_STEP) * ANGLE_STEP;
     const key = `${positionId}|${angleStep}|${turned ? 1 : 0}`;
     // Delete first, so the newest reading moves to the end of the list.

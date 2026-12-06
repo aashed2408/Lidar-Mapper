@@ -1,7 +1,8 @@
 // Real sensor: turning the lines the ESP32 sends into readings for the map.
 //
-// The ESP32 sends one line per reading:   angle_degrees,distance_mm,ok
-// and "SWEEP_END" after each sweep. Anything else (like a wiring warning) is a message.
+// The ESP32 sends one line per reading:   angle_degrees,distance_mm,ok,status
+// (older firmware leaves out ",status") and "SWEEP_END" after each sweep.
+// Anything else (like a wiring warning) is a message.
 // This file uses NO browser APIs, so Node can test it.
 
 import { newMap, isFree, isOccupied } from "./mapping.js";
@@ -29,8 +30,38 @@ export function newRoomMap(radiusM = MAP_RADIUS_M) {
   return newMap(MAP_CELLS, MAP_CELLS, (2 * radiusM) / MAP_CELLS);
 }
 
+// The sensor's "range status" codes that mean "something is closer than the sensor's
+// minimum range (about 4 cm)": 3 = too close, distance clipped; 13 = minimum range fail.
+export const TOO_CLOSE_STATUSES = [3, 13];
+// A too-close object is drawn at least this far from the scanner (1 cm).
+export const TOO_CLOSE_MM = 10;
+
+// What a status code means, in plain words (for the "Latest reading" box).
+export function statusText(status) {
+  if (status === undefined) return "-";
+  const names = { 0: "valid", 1: "unsure (sigma fail)", 2: "nothing found (signal fail)",
+    3: "too close", 4: "out of range", 5: "sensor fault", 7: "wrapped around (too far)",
+    13: "too close", 255: "no reading in time" };
+  return `${status}: ${names[status] || "failed"}`;
+}
+
+// Is this reading "something right in front of the sensor"?
+export function isTooClose(reading) {
+  return TOO_CLOSE_STATUSES.includes(reading.status);
+}
+
+// The reading the map should use.
+// A too-close reading becomes a hit right in front of the scanner (at its distance,
+// but at least 1 cm), so it is NOT painted as empty space. Everything else is unchanged.
+export function usableReading(reading) {
+  if (!isTooClose(reading)) return reading;
+  const mm = Math.min(Math.max(reading.distanceMm, TOO_CLOSE_MM), 3999);
+  return { ...reading, distanceMm: mm, ok: true };
+}
+
 // Read one line from the ESP32. Returns one of:
-//   { type: "reading", angleDeg, distanceMm, ok }   for "90,1234,1"
+//   { type: "reading", angleDeg, distanceMm, ok, status }   for "90,1234,1,0"
+//                                         (no status for old 3-part lines like "90,1234,1")
 //   { type: "sweepEnd" }                            for "SWEEP_END"
 //   { type: "ready" }                               for "READY" (the ESP32 just started)
 //   { type: "status", scanning: true }              for "STATUS,SCANNING"
@@ -47,14 +78,19 @@ export function parseLine(line) {
   if (upper === "STATUS,STOPPED") return { type: "status", scanning: false };
 
   const parts = text.split(",");
-  if (parts.length === 3) {
+  if (parts.length === 3 || parts.length === 4) {
     const angleDeg = Number(parts[0]);
     const distanceMm = Number(parts[1]);
     const okText = parts[2].trim();
-    // All three must be proper numbers, and ok must be 0 or 1.
+    // All must be proper numbers, ok must be 0 or 1, and the status (if there is one)
+    // a whole number from 0 to 255.
+    const status = parts.length === 4 ? Number(parts[3]) : undefined;
+    const statusOk = parts.length === 3 || (Number.isInteger(status) && status >= 0 && status <= 255);
     if (parts.every((p) => p.trim() !== "") && Number.isFinite(angleDeg) &&
-        Number.isFinite(distanceMm) && (okText === "0" || okText === "1")) {
-      return { type: "reading", angleDeg, distanceMm, ok: okText === "1" };
+        Number.isFinite(distanceMm) && (okText === "0" || okText === "1") && statusOk) {
+      const reading = { type: "reading", angleDeg, distanceMm, ok: okText === "1" };
+      if (status !== undefined) reading.status = status;
+      return reading;
     }
   }
   return { type: "message", text };
