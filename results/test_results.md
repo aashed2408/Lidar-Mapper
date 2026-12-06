@@ -77,4 +77,33 @@ Image 800 x 640 px -> grid 200 x 160 cells, 0 cells different
 - PASS: behind the scanner is still unknown
 - PASS: PNG colours: white free, black wall, gray unknown
 
+## Test 7: Real sensor: READY and STATUS lines
+
+- PASS: 'READY' means the ESP32 just started
+- PASS: 'STATUS,SCANNING' is a status: scanning
+- PASS: 'STATUS,STOPPED' is a status: stopped
+- PASS: lower case and spaces work too
+- PASS: STATUS lines are not readings
+- PASS: other text is a message
+- PASS: a start-up conversation is read line by line without errors
+
+## Test 8: Real sensor: newest scan wins
+
+- PASS: empty room: the wall at 3 m straight ahead is occupied
+- PASS: box: the cells at 1 m from 80 to 100 degrees are occupied
+- PASS: box: the old wall at 3 m behind the box is no longer occupied
+- PASS: box: other directions still show the wall at 3 m
+- PASS: box: 91 directions stored (new readings replaced old ones)
+- PASS: ok = 0: the reading is not stored
+- PASS: ok = 0: the wall at 3 m is still occupied
+- PASS: angles are rounded to the nearest 2 degrees (29.4 replaces 30)
+- PASS: Turn 180°: both readings are kept
+- PASS: Turn 180°: wall 2 m ahead (y = 6) AND 1 m behind (y = 3) are occupied
+- PASS: two positions: one reading each is kept
+- PASS: two positions: position A's wall stays, position B's is replaced
+- PASS: Clear map: no readings, no positions, the map is all unknown
+- PASS: Flip: every wall point moves to its mirror image (left <-> right)
+- PASS: Flip: the mirrored wall points are occupied on the rebuilt map
+- PASS: Flip: the near wall moves from the right (x = 5 m) to the left (x = 3 m)
+
 All checks passed.

@@ -1,14 +1,26 @@
 /*
   LiDAR Scanner: a VL53L1X laser distance sensor on a servo.
 
-  The servo sweeps the sensor from 0 to 180 degrees and back, in 2-degree steps.
-  After each step the ESP32 takes one distance reading and sends it to the laptop
-  over USB as one line of text:
+  When you send START, the servo sweeps the sensor from 0 to 180 degrees and back,
+  in 2-degree steps, over and over. After each step the ESP32 takes one distance
+  reading and sends it to the laptop over USB as one line of text:
 
       angle_degrees,distance_mm,ok        for example:  90,1234,1
 
   ok = 1 if the reading is valid, 0 if not. After each sweep it sends:  SWEEP_END
-  The LiDAR Mapper website ("Real sensor" mode) reads these lines and builds a map.
+  When you send STOP, it stops and goes back to its resting position: the servo
+  at 90 degrees, pointing straight ahead.
+  The LiDAR Mapper website ("Real sensor" mode) sends the commands, reads the lines
+  and builds a map.
+
+  ---------------------------------------------------------------------------
+  COMMANDS (one per line, at 115200 baud; upper or lower case both work)
+  ---------------------------------------------------------------------------
+    START   start sweeping           -> replies STATUS,SCANNING
+    STOP    stop and rest at 90 deg  -> replies STATUS,STOPPED
+    STATUS  ask what it is doing     -> replies STATUS,SCANNING or STATUS,STOPPED
+  At power-on it rests at 90 degrees, prints READY, then STATUS,STOPPED,
+  and waits for START.
 
   ---------------------------------------------------------------------------
   HOW TO UPLOAD THIS WITH THE ARDUINO IDE
@@ -31,10 +43,24 @@
   6. Open this file and click Upload (the right arrow).
      If it gets stuck on "Connecting....", hold the BOOT button on the board
      until the upload starts.
-  7. To check it works: Tools > Serial Monitor, set it to 115200 baud.
-     You should see lines like "90,1234,1".
-     IMPORTANT: close the Serial Monitor before using the website,
-     because only one program can use the USB port at a time.
+  7. After the upload the servo turns to 90 degrees (the resting position).
+     If the servo arm is not pointing straight ahead, take it off and put it
+     back on pointing straight ahead.
+
+  ---------------------------------------------------------------------------
+  HOW TO TEST THE COMMANDS IN THE ARDUINO SERIAL MONITOR
+  ---------------------------------------------------------------------------
+  1. Tools > Serial Monitor. At the bottom right, set the speed to 115200 baud
+     and the line ending to "Newline".
+  2. Press the EN (reset) button on the ESP32. You should see READY and then
+     STATUS,STOPPED.
+  3. Type START in the box at the top and press Enter. You should see
+     STATUS,SCANNING, then lines like "90,1234,1", and SWEEP_END after each sweep.
+  4. Type STOP and press Enter. The servo should stop straight away, go back to
+     90 degrees, and you should see STATUS,STOPPED.
+  5. Type STATUS and press Enter to see what it is doing.
+  IMPORTANT: close the Serial Monitor before using the website,
+  because only one program can use the USB port at a time.
 
   Wiring:
     VL53L1X VIN -> ESP32 3V3     VL53L1X GND -> ESP32 GND
@@ -54,50 +80,130 @@ const int SCL_PIN = 22;
 const int SERVO_PIN = 18;
 
 // ----- Settings -----
-const int STEP_DEGREES = 2;     // move 2 degrees between readings
-const int SETTLE_MS = 40;       // wait this long after each move so the servo stops shaking
-const int TIMING_BUDGET_MS = 50; // how long the sensor spends on each measurement
-const int START_WAIT_MS = 5000; // time to attach the servo arm at 90 degrees
+const int REST_ANGLE = 90;        // the resting position: pointing straight ahead
+const int STEP_DEGREES = 2;       // move 2 degrees between readings
+const int SETTLE_MS = 40;         // wait this long after each move so the servo stops shaking
+const int FIRST_SETTLE_MS = 300;  // the move to the starting angle is big, so wait longer
+const int READING_TIMEOUT_MS = 150; // give up on a reading after this long
+const int TIMING_BUDGET_MS = 50;  // how long the sensor spends on each measurement
 
 Adafruit_VL53L1X sensor;
 Servo servo;
 
-// Take one distance reading. Returns the distance in mm, and sets ok to
-// true if the reading is valid.
-int takeReading(bool &ok) {
-  // Throw away any old reading taken while the servo was still moving.
-  sensor.clearInterrupt();
+// ----- What the scanner is doing -----
+bool scanning = false;      // true = sweeping, false = resting at 90 degrees
+int angle = 0;              // the angle the servo is at now
+int direction = 1;          // +1 = going up to 180, -1 = going back down to 0
+bool waitingForData = false; // false = waiting for the servo to settle, true = waiting for the sensor
+unsigned long stepStart = 0; // when the current wait started (milliseconds)
+int settleMs = SETTLE_MS;   // how long to wait after the latest move
 
-  // Wait for a fresh reading (give up after 300 ms).
-  unsigned long startTime = millis();
-  while (!sensor.dataReady()) {
-    if (millis() - startTime > 300) {
-      ok = false;
-      return 0;
-    }
-    delay(1);
-  }
+String command = "";        // the command being typed in, letter by letter
 
-  // distance() gives -1 if the sensor says the reading is bad
-  // (too far, too dark, or a weak signal).
-  int mm = sensor.distance();
-  sensor.clearInterrupt();
-  ok = (mm > 0);
-  return ok ? mm : 0;
+// Print the status line: STATUS,SCANNING or STATUS,STOPPED.
+void printStatus() {
+  Serial.println(scanning ? "STATUS,SCANNING" : "STATUS,STOPPED");
 }
 
-// Move the servo to one angle, wait, take a reading and send it to the laptop.
-void readAt(int angle) {
+// Move the servo, and start the wait for it to settle.
+void moveTo(int newAngle, int waitMs) {
+  angle = newAngle;
   servo.write(angle);
-  delay(SETTLE_MS);
-  bool ok;
-  int mm = takeReading(ok);
-  // One line: angle_degrees,distance_mm,ok
+  settleMs = waitMs;
+  waitingForData = false;
+  stepStart = millis();
+}
+
+// START: begin sweeping from 0 degrees.
+void startScanning() {
+  scanning = true;
+  direction = 1;
+  moveTo(0, FIRST_SETTLE_MS);
+  printStatus();
+}
+
+// STOP: stop right away and rest at 90 degrees.
+void stopScanning() {
+  scanning = false;
+  servo.write(REST_ANGLE);
+  printStatus();
+}
+
+// Act on one complete command.
+void runCommand(String cmd) {
+  if (cmd == "START") {
+    if (!scanning) startScanning();
+    else printStatus(); // already scanning: just say so
+  } else if (cmd == "STOP") {
+    stopScanning();
+  } else if (cmd == "STATUS") {
+    printStatus();
+  }
+  // Anything else is ignored.
+}
+
+// Read any letters that have arrived over USB. This never waits.
+void checkForCommands() {
+  while (Serial.available() > 0) {
+    char ch = Serial.read();
+    if (ch == '\n') {
+      runCommand(command);
+      command = "";
+    } else if (ch == '\r' || ch == ' ' || ch == '\t') {
+      // ignore \r and spaces
+    } else if (command.length() < 20) {
+      command += (char)toupper(ch); // upper case, so "start" works too
+    }
+  }
+}
+
+// Send one reading: angle_degrees,distance_mm,ok
+void sendReading(int mm, bool ok) {
   Serial.print(angle);
   Serial.print(",");
-  Serial.print(mm);
+  Serial.print(ok ? mm : 0);
   Serial.print(",");
   Serial.println(ok ? 1 : 0);
+}
+
+// Go to the next angle. At the end of a sweep, send SWEEP_END and turn around.
+void nextStep() {
+  int next = angle + direction * STEP_DEGREES;
+  if (next > 180 || next < 0) {
+    Serial.println("SWEEP_END");
+    direction = -direction;
+    next = angle; // the next sweep starts at the same end angle, like before
+  }
+  moveTo(next, SETTLE_MS);
+}
+
+// One small piece of the sweep. It never waits: it checks the clock and returns.
+void scanStep() {
+  unsigned long now = millis();
+
+  if (!waitingForData) {
+    // Waiting for the servo to settle.
+    if (now - stepStart < (unsigned long)settleMs) return;
+    // Settled. Throw away any old reading taken while the servo was moving,
+    // then wait for a fresh one.
+    sensor.clearInterrupt();
+    waitingForData = true;
+    stepStart = now;
+    return;
+  }
+
+  // Waiting for the sensor.
+  if (sensor.dataReady()) {
+    // distance() gives -1 if the sensor says the reading is bad
+    // (too far, too dark, or a weak signal).
+    int mm = sensor.distance();
+    sensor.clearInterrupt();
+    sendReading(mm, mm > 0);
+    nextStep();
+  } else if (now - stepStart > (unsigned long)READING_TIMEOUT_MS) {
+    sendReading(0, false); // no reading in time
+    nextStep();
+  }
 }
 
 void setup() {
@@ -108,7 +214,7 @@ void setup() {
   // The servo: 50 pulses per second, 500-2400 microseconds covers 0-180 degrees.
   servo.setPeriodHertz(50);
   servo.attach(SERVO_PIN, 500, 2400);
-  servo.write(90); // point straight ahead
+  servo.write(REST_ANGLE); // the resting position: straight ahead
 
   // Start the I2C bus and look for the sensor.
   Wire.begin(SDA_PIN, SCL_PIN);
@@ -127,21 +233,12 @@ void setup() {
   sensor.VL53L1X_SetInterMeasurementInMs(TIMING_BUDGET_MS); // measure again straight away
   sensor.startRanging();
 
-  // Time to attach the servo arm pointing straight ahead.
-  Serial.println("Servo at 90 degrees. Attach the arm pointing straight ahead. Sweeping in 5 seconds...");
-  delay(START_WAIT_MS);
-
-  // Go to the starting angle. This is a big move, so give it half a second.
-  servo.write(0);
-  delay(500);
+  // Ready, resting at 90 degrees. Wait for START.
+  Serial.println("READY");
+  printStatus();
 }
 
 void loop() {
-  // Sweep from 0 to 180 degrees.
-  for (int angle = 0; angle <= 180; angle += STEP_DEGREES) readAt(angle);
-  Serial.println("SWEEP_END");
-
-  // And back from 180 to 0 degrees.
-  for (int angle = 180; angle >= 0; angle -= STEP_DEGREES) readAt(angle);
-  Serial.println("SWEEP_END");
+  checkForCommands();          // between every step, so STOP works quickly
+  if (scanning) scanStep();
 }
