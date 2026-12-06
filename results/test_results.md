@@ -120,4 +120,18 @@ Gaps: 3257 gray speckles in open space from the beams alone, 0 after filling the
 - PASS: Flip: the mirrored wall points are occupied on the rebuilt map
 - PASS: Flip: the near wall moves from the right (x = 5 m) to the left (x = 3 m)
 
+## Test 9: Real sensor: zoom
+
+- PASS: zoom levels go from 4 m (zoomed out) to 0.5 m (zoomed in)
+- PASS: not zoomed: 160 x 160 squares of 5 cm (same as before)
+- PASS: zoomed to 1 m: still 160 x 160 squares, now 1.25 cm each (4 times more detail)
+  Walls 0.5 m away. Not zoomed: 66 black squares, 256 squares inside. Zoomed to 1 m: 181 black squares, 4060 squares inside.
+- PASS: the wall straight ahead is occupied, zoomed out and zoomed in
+- PASS: zoomed in, the same room is drawn with many more squares (more detail)
+- PASS: zoomed in, the inside of the room is fully white (no gray)
+- PASS: every wall point is in the same place on the zoomed and not-zoomed maps
+- PASS: zooming in and back out loses nothing (the map is identical)
+- PASS: zoomed to 1 m, a wall 3 m away is off the map, and the floor in front of it is white
+- PASS: download when zoomed: the corners are see-through and the middle is not
+
 All checks passed.

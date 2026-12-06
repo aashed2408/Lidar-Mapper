@@ -16,7 +16,7 @@
 - **This is not full SLAM.** In both the simulator and the real scanner, the position is always known: the code is told it, or the person clicks it. The project does the *mapping* half of SLAM, not the *localization* half.
 - **The real scanner sweeps 180°, not 360°.** It sees half a circle at a time. "Turn 180°" lets you scan the other half by turning it around by hand.
 - **Test numbers are from simulations, not from the real room.** There are no measured accuracy numbers for the real scanner.
-- **Check which changes are live.** The round 4 m map and the new tab order (PR #6) are merged and live. The latest fix (PR #7: removed objects clear on the next sweep, and no gray speckles between beams) was **open, not yet merged**, when this was written. If PR #7 hasn't been merged, the live site still keeps a removed object's dent and shows gray speckles in open space. Section 7 explains both.
+- **Check which changes are live.** The round 4 m map and the new tab order (PR #6) are merged and live. PR #7 (removed objects clear on the next sweep, and no gray speckles between beams) is merged and live. The latest addition (PR #8: zoom in and out) was **open, not yet merged**, when this was written. If PR #8 hasn't been merged, the live site has no zoom buttons. Section 7 explains all three.
 
 ---
 
@@ -46,7 +46,8 @@ It started as a Python simulation of a small round robot with a spinning laser s
 | 20 Nov 2026 | **Real hardware**: ESP32 firmware + "Real sensor" mode + tests + README hardware section | #4 (merged) |
 | 6 Dec 2026 | Real sensor improvements: visible cursor, scanner starts in the centre, **Start/Stop with a resting position**, **"newest scan wins"** | #5 (merged) |
 | 6 Dec 2026 | **Round 4 m map**, "no obstacle = white to the edge", Real sensor becomes the first tab | #6 (merged) |
-| 6 Dec 2026 | **Removed objects clear on the next sweep**, **gaps between beams filled** (no gray speckles), README rewritten for the finished project, this briefing added | #7 (**open, not yet merged**) |
+| 6 Dec 2026 | **Removed objects clear on the next sweep**, **gaps between beams filled** (no gray speckles), README rewritten for the finished project, this briefing added | #7 (merged) |
+| 6 Dec 2026 | **Zoom in and out** on the real-sensor map, for more detail in small spaces | #8 (**open, not yet merged**) |
 
 The owner uploaded the firmware to their own ESP32 between #5 and #6 and confirmed it works.
 
@@ -265,7 +266,7 @@ Real sensors are never perfect. The simulator adds random **Gaussian (bell-curve
 
 **Test 5:** downloading the example floor plan (800 × 640 px) and reading it back gives a 200 × 160 grid with **0 cells different** from the built-in house.
 
-**Overall:** the test file has **73 checks in 8 tests, all passing** (Tests 6–8 are the real-sensor tests in Part 3).
+**Overall:** the test file has **83 checks in 9 tests, all passing** (Tests 6–9 are the real-sensor tests in Part 3).
 
 ### Findings (from the README; keep their meaning)
 1. **The robot can map a whole house on its own.** At 2 cm noise: 100% of the floor seen, 99.3% correct, 0 bumps, 87 scans, about 42 m driven.
@@ -410,7 +411,7 @@ STATUS,STOPPED
   - a green sweep line runs from the scanner to the latest reading,
   - green dots show the hits, with newer dots brighter,
   - the scanner is a blue dot with an arrow showing which way it faces.
-- **Download map as PNG:** saves `lidar_room_map.png` at 4 pixels per cell (640 × 640 px): gray unknown, white free, black walls.
+- **Download map as PNG:** saves `lidar_room_map.png` at 4 pixels per cell (640 × 640 px): gray unknown, white free, black walls. (After PR #8 it saves the map at the current zoom.)
 - **Code structure:**
   - **`js/sensor.js`** (no browser code):
     - `parseLine(line)` reads one line as a reading, `SWEEP_END`, `READY`, a STATUS line, a message, or an empty line (ignored).
@@ -439,7 +440,7 @@ STATUS,STOPPED
 
 ---
 
-## 7. The newest changes: PR #6 (merged) and PR #7 (open when this was written)
+## 7. The newest changes: PR #6 and PR #7 (merged), and PR #8 (open when this was written)
 
 ### PR #6
 
@@ -472,7 +473,17 @@ STATUS,STOPPED
 
 Both were tested in Node and in a headless browser with a pretend ESP32 copying the owner's screenshot.
 
-### Real-sensor tests (Tests 6–8, 57 of the 73 checks)
+### PR #8 (zoom, for scanning small spaces)
+- Two new buttons: **Zoom out −** and **Zoom in +**. The round map can reach **4, 3, 2, 1.5, 1 or 0.5 m** from the middle (4 m is the normal, zoomed-out view).
+- **Zooming in really adds detail, not just bigger pixels.** The map always has **160 × 160** squares, so a smaller map means smaller squares: 5 cm at 4 m, 3.75 cm at 3 m, 2.5 cm at 2 m, 1.875 cm at 1.5 m, 1.25 cm at 1 m, and 0.625 cm at 0.5 m.
+- The page shows the size, for example "Each square is 1.25 cm. Anything farther than 1 m from the middle is off the map." The map title shows the radius too.
+- The zoomed map stays **centred on the middle of the map** (where the scanner starts).
+- **Nothing is lost.** The map is rebuilt from the stored readings ("newest scan wins") at the new square size, so zooming back out shows everything again. Readings farther away than the zoomed map make the floor in front of them white, up to the edge.
+- The radar dots, sweep line, Move scanner clicks and the PNG download all follow the zoom.
+- The limit on detail: the beams are still 2° apart, so even at 1 m, neighbouring beams land about 3.5 cm apart. Walls look like finer dotted lines, and the gap filling keeps the floor white. The VL53L1X's own error (around 1–2 cm) also matters at the smallest zoom levels.
+- How it works in the code: positions are always stored in the full 8 m map's metres, and `rebuild` gets an `origin` (where the zoomed map's corner is) so everything lines up.
+
+### Real-sensor tests (Tests 6–9, 67 of the 83 checks)
 **Test 6:**
 - line reading: valid readings, ok = 0 readings, `SWEEP_END`, empty lines, the wiring warning, and broken lines treated as messages;
 - chunks joined into whole lines;
@@ -499,6 +510,14 @@ Both were tested in Node and in a headless browser with a pretend ESP32 copying 
 - two scanner positions are kept separately;
 - Clear map empties everything;
 - Flip mirrors every wall point left ↔ right.
+
+**Test 9 (zoom):**
+- zoom levels from 4 m to 0.5 m; 160 × 160 squares at every zoom (5 cm normally, 1.25 cm at 1 m);
+- a small room with walls 0.5 m away: zoomed to 1 m it has 181 black squares instead of 66, and 4,060 squares inside instead of 256, with no gray inside;
+- every wall point is in the same place on the zoomed and normal maps;
+- zooming in and back out gives an identical map;
+- a wall 3 m away is off a 1 m map, and the floor in front of it is white;
+- the zoomed PNG download is still round.
 
 ---
 
@@ -534,7 +553,7 @@ Both were tested in Node and in a headless browser with a pretend ESP32 copying 
   - 40 ms settle per step, 300 ms before the first reading;
   - 115200 baud, 50 ms timing budget, long mode, about 4 m range.
 - **Real map:** circle of 4 m radius (PR #6); before that, an 8 × 8 m square.
-- **Tests:** 73 checks in 8 tests, all passing.
+- **Tests:** 83 checks in 9 tests, all passing.
 
 ---
 

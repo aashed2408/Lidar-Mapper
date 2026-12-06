@@ -10,6 +10,12 @@ export const SENSOR_MAX_M = 4.0;   // the VL53L1X reaches about 4 m
 export const MAP_RADIUS_M = SENSOR_MAX_M; // the map is a circle: 4 m all around the middle
 export const ROOM_M = 2 * MAP_RADIUS_M;   // the grid is the square around that circle (8 m)
 export const ROOM_CELL = 0.05;     // 5 cm cells, so 160 x 160 cells
+export const MAP_CELLS = Math.round(ROOM_M / ROOM_CELL); // 160 squares across, at every zoom
+
+// Zoom levels: the radius of the round map in metres, from zoomed out to zoomed in.
+// The map always has 160 squares across, so a smaller radius means smaller squares
+// (more detail): 4 m -> 5 cm squares, 1 m -> 1.25 cm squares.
+export const ZOOM_RADII = [4, 3, 2, 1.5, 1, 0.5];
 
 // Is the point (x, y) metres inside the round map?
 export function insideCircle(x, y) {
@@ -17,9 +23,10 @@ export function insideCircle(x, y) {
 }
 
 // A fresh, empty (all unknown) map of the room.
-export function newRoomMap() {
-  const n = Math.round(ROOM_M / ROOM_CELL);
-  return newMap(n, n, ROOM_CELL);
+// radiusM: how far the round map reaches from its middle (default 4 m).
+// The map is always 160 x 160 squares, so each square is (2 x radius) / 160 wide.
+export function newRoomMap(radiusM = MAP_RADIUS_M) {
+  return newMap(MAP_CELLS, MAP_CELLS, (2 * radiusM) / MAP_CELLS);
 }
 
 // Read one line from the ESP32. Returns one of:
@@ -94,8 +101,10 @@ export function beamEnd(x, y, beam) {
 // Draw the map as pixels (top row first), `scale` pixels per cell.
 // Gray = unknown, white = free, black = occupied. Used for "Download map as PNG".
 // If `circle` is true, everything outside the round map is see-through.
+// (The circle fills the map, so this works at every zoom.)
 export function mapToRgba(map, scale, circle = false) {
   const w = map.nx * scale, h = map.ny * scale;
+  const half = (map.nx * map.cell) / 2; // the circle's radius and its middle, in metres
   const rgba = new Uint8ClampedArray(w * h * 4);
   for (let py = 0; py < h; py++) {
     const r = map.ny - 1 - Math.floor(py / scale); // image top = highest row
@@ -105,7 +114,8 @@ export function mapToRgba(map, scale, circle = false) {
       const i = (py * w + px) * 4;
       rgba[i] = rgba[i + 1] = rgba[i + 2] = grey;
       // The centre of this pixel in metres, to check if it is inside the circle.
-      const inside = !circle || insideCircle(((px + 0.5) / scale) * map.cell, ((h - py - 0.5) / scale) * map.cell);
+      const mx = ((px + 0.5) / scale) * map.cell, my = ((h - py - 0.5) / scale) * map.cell;
+      const inside = !circle || Math.hypot(mx - half, my - half) <= half;
       rgba[i + 3] = inside ? 255 : 0;
     }
   }
