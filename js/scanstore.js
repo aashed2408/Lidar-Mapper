@@ -32,20 +32,23 @@ export class ScanStore {
   // Add one reading taken from position `positionId`.
   //   reading: { angleDeg, distanceMm, ok } from parseLine
   //   turned: true if "Turn 180°" was on
-  // Returns true if it was stored. Readings with ok = 0 are NOT stored,
-  // because a failed reading shouldn't erase a real wall.
+  // Returns true if it was stored.
+  // A reading with ok = 0 usually means "nothing within 4 m", so it makes that
+  // direction free (white) all the way to the edge. But it never replaces a good
+  // reading, because a failed reading shouldn't erase a real wall.
   add(positionId, reading, turned) {
-    if (!reading.ok) return false;
     const angleStep = Math.round(reading.angleDeg / ANGLE_STEP) * ANGLE_STEP;
     const key = `${positionId}|${angleStep}|${turned ? 1 : 0}`;
+    const old = this.readings.get(key);
+    if (!reading.ok && old && old.ok) return false; // keep the good reading
     // Delete first, so the newest reading moves to the end of the list.
     this.readings.delete(key);
     this.readings.set(key, {
       positionId,
       angleStep,
       turned: Boolean(turned),
-      distanceMm: reading.distanceMm,
-      ok: true,
+      distanceMm: reading.ok ? reading.distanceMm : 0,
+      ok: Boolean(reading.ok),
       order: this.count++,
     });
     return true;
@@ -61,13 +64,13 @@ export class ScanStore {
   // Turn one stored reading into a beam, using the CURRENT facing direction and flip.
   beamFor(stored, headingDeg, flipped) {
     const heading = headingDeg + (stored.turned ? 180 : 0);
-    return readingToBeam({ angleDeg: stored.angleStep, distanceMm: stored.distanceMm, ok: true },
+    return readingToBeam({ angleDeg: stored.angleStep, distanceMm: stored.distanceMm, ok: stored.ok !== false },
       heading, flipped);
   }
 
   // Rebuild the map from scratch: reset it to unknown, then add every stored
   // reading with the normal updateMap. Readings under 4 m are hits; the rest
-  // mark free space up to 4 m (readingToBeam decides this).
+  // (and ok = 0 readings) mark free space up to 4 m (readingToBeam decides this).
   rebuild(map, headingDeg, flipped) {
     map.data.fill(0);
     // Group the readings by position, so each position is one updateMap call (faster).

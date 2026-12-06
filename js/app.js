@@ -3,7 +3,8 @@ import { makeExampleHouse, imageToGrid, worldToRgba, toCell } from "./world.js";
 import { ROBOT_RADIUS } from "./lidar.js";
 import { isFree, isOccupied } from "./mapping.js";
 import { Explorer, inflate, SAFETY_M, planPath, pathLength } from "./explore.js";
-import { parseLine, LineSplitter, readingToBeam, beamEnd, newRoomMap, mapToRgba, ROOM_M, SENSOR_MAX_M } from "./sensor.js";
+import { parseLine, LineSplitter, readingToBeam, beamEnd, newRoomMap, mapToRgba, ROOM_M, SENSOR_MAX_M,
+  MAP_RADIUS_M, insideCircle } from "./sensor.js";
 import { ScanStore } from "./scanstore.js";
 
 const $ = (id) => document.getElementById(id);
@@ -410,7 +411,7 @@ function savePng(png, fileName) {
 // reading in each direction. The map is rebuilt from the store (at most once per frame).
 
 const sensorCanvas = $("sensorCanvas");
-const CENTRE = { x: ROOM_M / 2, y: ROOM_M / 2 }; // the middle of the 8 m x 8 m room
+const CENTRE = { x: MAP_RADIUS_M, y: MAP_RADIUS_M }; // the middle of the round map
 let sensorMap = newRoomMap(); // the map of the room, rebuilt from the store
 const store = new ScanStore();
 let positionId = null;        // which stored position the scanner is at now
@@ -449,7 +450,7 @@ function resetScanner() {
   sweepCount = 0;
 }
 
-// Metres -> canvas pixels, for the 8 m x 8 m room.
+// Metres -> canvas pixels, for the round map (8 m across).
 function roomToPx(x, y) {
   const s = sensorCanvas.width / ROOM_M;
   return [x * s, sensorCanvas.height - y * s];
@@ -471,6 +472,16 @@ function drawSensor() {
   const ctx = sensorCanvas.getContext("2d");
   const W = sensorCanvas.width, H = sensorCanvas.height;
   ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, W, H);
+
+  // The map is a circle: 4 m (the sensor's range) all around the middle.
+  // Everything below is only drawn inside that circle.
+  const [cx, cy] = roomToPx(CENTRE.x, CENTRE.y);
+  const radiusPx = (MAP_RADIUS_M / ROOM_M) * W;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radiusPx, 0, 2 * Math.PI);
+  ctx.clip();
 
   // The map: gray = unknown, white = free, black = occupied.
   const data = sensorMap.data;
@@ -521,6 +532,14 @@ function drawSensor() {
     ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + 25 * Math.cos(h), sy - 25 * Math.sin(h)); ctx.stroke();
   }
+  ctx.restore();
+
+  // The edge of the round map.
+  ctx.strokeStyle = "#ccd0d8";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radiusPx - 1, 0, 2 * Math.PI);
+  ctx.stroke();
 
   // The text next to the map.
   $("rAngle").textContent = latest ? `${latest.angleDeg}°` : "-";
@@ -598,7 +617,8 @@ function handleLine(line) {
   } else {
     readingCount++;
     latest = msg;
-    // Store it: newest scan wins. Readings with ok = 0 are not stored.
+    // Store it: newest scan wins. A reading with ok = 0 (nothing within 4 m) makes
+    // that direction white to the edge, but never erases a wall seen there.
     store.add(positionId, msg, turned);
   }
   requestSensorDraw();
@@ -677,7 +697,7 @@ sensorCanvas.addEventListener("click", (event) => {
   const rect = sensorCanvas.getBoundingClientRect();
   const x = ((event.clientX - rect.left) / rect.width) * ROOM_M;
   const y = (1 - (event.clientY - rect.top) / rect.height) * ROOM_M;
-  if (x <= 0 || x >= ROOM_M || y <= 0 || y >= ROOM_M) return;
+  if (!insideCircle(x, y)) return; // only inside the round map
   positionId = store.addPosition(x, y);
   latest = null;
   placing = false;
@@ -716,7 +736,7 @@ $("flip").addEventListener("click", () => {
 });
 
 $("downloadMap").addEventListener("click", () => {
-  savePng(mapToRgba(sensorMap, 4), "lidar_room_map.png");
+  savePng(mapToRgba(sensorMap, 4, true), "lidar_room_map.png"); // round, see-through corners
 });
 
 // Switching between Simulation and Real sensor.
@@ -735,8 +755,11 @@ for (const radio of document.querySelectorAll('input[name="mode"]')) {
 }
 
 // The scanner starts in the middle of the map, facing up.
+// Real sensor is the first tab, so draw it straight away.
 resetScanner();
 setScanState("off");
+sensorMessage("The scanner is in the middle of the map, facing up. Click Connect sensor, then Start.");
+requestSensorDraw();
 
 // No Web Serial (Firefox, Safari, phones): explain, and turn off the Connect button.
 if (!("serial" in navigator)) {

@@ -6,9 +6,15 @@
 
 import { newMap, isFree, isOccupied } from "./mapping.js";
 
-export const ROOM_M = 8;           // the real-sensor map is an empty 8 m x 8 m room
-export const ROOM_CELL = 0.05;     // 5 cm cells, so 160 x 160 cells
 export const SENSOR_MAX_M = 4.0;   // the VL53L1X reaches about 4 m
+export const MAP_RADIUS_M = SENSOR_MAX_M; // the map is a circle: 4 m all around the middle
+export const ROOM_M = 2 * MAP_RADIUS_M;   // the grid is the square around that circle (8 m)
+export const ROOM_CELL = 0.05;     // 5 cm cells, so 160 x 160 cells
+
+// Is the point (x, y) metres inside the round map?
+export function insideCircle(x, y) {
+  return Math.hypot(x - MAP_RADIUS_M, y - MAP_RADIUS_M) <= MAP_RADIUS_M;
+}
 
 // A fresh, empty (all unknown) map of the room.
 export function newRoomMap() {
@@ -87,7 +93,8 @@ export function beamEnd(x, y, beam) {
 
 // Draw the map as pixels (top row first), `scale` pixels per cell.
 // Gray = unknown, white = free, black = occupied. Used for "Download map as PNG".
-export function mapToRgba(map, scale) {
+// If `circle` is true, everything outside the round map is see-through.
+export function mapToRgba(map, scale, circle = false) {
   const w = map.nx * scale, h = map.ny * scale;
   const rgba = new Uint8ClampedArray(w * h * 4);
   for (let py = 0; py < h; py++) {
@@ -97,7 +104,9 @@ export function mapToRgba(map, scale) {
       const grey = isFree(v) ? 255 : isOccupied(v) ? 0 : 128;
       const i = (py * w + px) * 4;
       rgba[i] = rgba[i + 1] = rgba[i + 2] = grey;
-      rgba[i + 3] = 255;
+      // The centre of this pixel in metres, to check if it is inside the circle.
+      const inside = !circle || insideCircle(((px + 0.5) / scale) * map.cell, ((h - py - 0.5) / scale) * map.cell);
+      rgba[i + 3] = inside ? 255 : 0;
     }
   }
   return { rgba, width: w, height: h };

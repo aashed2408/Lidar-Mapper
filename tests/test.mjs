@@ -193,7 +193,7 @@ log();
   // End to end: a fake sweep of a square room, sent as text lines like the ESP32 does.
   // The scanner is at (4, 4) facing up. Real walls are 1.5 m to the left, right and front.
   const map = newRoomMap();
-  check("the room map is 8 m x 8 m (160 x 160 cells)", map.nx === 160 && map.ny === 160 && map.cell === 0.05);
+  check("the round map's grid is 8 m x 8 m (160 x 160 cells, a 4 m circle inside)", map.nx === 160 && map.ny === 160 && map.cell === 0.05);
   const sx = 4, sy = 4, heading = 90, wall = 1.5;
   let text = "";
   for (let deg = 0; deg <= 180; deg += 2) {
@@ -230,6 +230,10 @@ log();
   // mapToRgba: gray unknown, white free, black occupied.
   const png = mapToRgba(map, 2);
   const pixel = (x, y) => png.rgba[((png.height - 1 - Math.floor(y / map.cell * 2)) * png.width + Math.floor(x / map.cell * 2)) * 4];
+  const round = mapToRgba(map, 2, true);
+  const alphaAt = (x, y) => round.rgba[((round.height - 1 - Math.floor(y / map.cell * 2)) * round.width + Math.floor(x / map.cell * 2)) * 4 + 3];
+  check("round PNG: inside the 4 m circle is solid, the corners are see-through",
+    alphaAt(4, 4) === 255 && alphaAt(4, 7.9) === 255 && alphaAt(0.2, 0.2) === 0 && alphaAt(7.8, 7.8) === 0);
   check("PNG colours: white free, black wall, gray unknown",
     png.width === 320 && pixel(4, 5) === 255 && pixel(4, 5.51) === 0 && pixel(4, 3) === 128);
 }
@@ -304,13 +308,31 @@ log();
   // 2. A failed reading (ok = 0) doesn't erase a stored wall.
   const stored = store.add(p, { angleDeg: 30, distanceMm: 0, ok: false }, false);
   store.rebuild(map, HEADING, false);
-  check("ok = 0: the reading is not stored", stored === false && store.readings.size === 91);
+  check("ok = 0: it doesn't replace the stored wall", stored === false && store.readings.size === 91);
   check("ok = 0: the wall at 3 m is still occupied", isOccupied(endCell(store, map, 4, 4, 30, 3000)));
 
   // Angles are rounded to the nearest 2 degrees: 31 replaces 30 (31/2 = 15.5 rounds to 16 -> 32).
   store.add(p, { angleDeg: 29.4, distanceMm: 2000, ok: true }, false);
   check("angles are rounded to the nearest 2 degrees (29.4 replaces 30)", store.readings.size === 91 &&
     store.readings.get(`${p}|30|0`).distanceMm === 2000);
+
+  // No obstacle within 4 m (ok = 0) in a new direction: white all the way to the edge.
+  {
+    const s = new ScanStore(), m = newRoomMap();
+    const q = s.addPosition(4, 4);
+    s.add(q, { angleDeg: 90, distanceMm: 0, ok: false }, false); // straight up: nothing seen
+    s.rebuild(m, HEADING, false);
+    const at = (y) => m.data[Math.floor(y / m.cell) * m.nx + 80];
+    let white = true;
+    for (let y = 4.05; y < 7.95; y += 0.05) if (!isFree(at(y))) white = false;
+    check("no obstacle: white all the way to the edge of the 4 m circle, no wall", white && !isOccupied(at(7.98)));
+    s.add(q, { angleDeg: 90, distanceMm: 2000, ok: true }, false); // now a box at 2 m
+    s.rebuild(m, HEADING, false);
+    check("no obstacle, then a box: the box replaces the white", isOccupied(at(6.01)) && !isFree(at(7)));
+    s.add(q, { angleDeg: 90, distanceMm: 0, ok: false }, false);   // a failed reading
+    s.rebuild(m, HEADING, false);
+    check("then ok = 0 again: the box stays (a failed reading never erases a wall)", isOccupied(at(6.01)));
+  }
 
   // 3. Turn 180° on and off are kept separately.
   {

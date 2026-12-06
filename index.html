@@ -15,11 +15,11 @@
   <main>
     <!-- Choose between the simulated robot and the real sensor -->
     <nav class="modes">
-      <label><input type="radio" name="mode" value="sim" checked> Simulation</label>
-      <label><input type="radio" name="mode" value="sensor"> Real sensor</label>
+      <label><input type="radio" name="mode" value="sensor" checked> Real sensor</label>
+      <label><input type="radio" name="mode" value="sim"> Simulation</label>
     </nav>
 
-    <div id="simMode">
+    <div id="simMode" hidden>
     <section class="controls">
       <fieldset>
         <legend>Floor plan</legend>
@@ -79,7 +79,7 @@
     </div>
 
     <!-- Real sensor mode: readings from the ESP32 over USB -->
-    <div id="sensorMode" hidden>
+    <div id="sensorMode">
       <p id="noSerial" class="message" hidden>Your browser can't talk to USB devices. Please use Chrome or Edge on a computer (not a phone or tablet).</p>
       <section class="controls">
         <fieldset>
@@ -113,9 +113,9 @@
         <p id="sensorMessage" class="message"></p>
       </section>
 
-      <section class="views">
+      <section class="views centred">
         <div class="view sensorView">
-          <h2>Robot's map (8 m x 8 m room)</h2>
+          <h2>Robot's map (4 m all around the scanner)</h2>
           <canvas id="sensorCanvas" width="600" height="600"></canvas>
         </div>
       </section>
