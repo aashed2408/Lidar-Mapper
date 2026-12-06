@@ -67,7 +67,9 @@ A VL53L1X laser distance sensor on a servo, connected to an ESP32 or Arduino, se
 
 ## Real hardware
 
-The website has a **Real sensor** mode. A laser distance sensor on a servo sweeps half a circle, the ESP32 sends each angle and distance to the laptop over USB, and the website turns them into a map with the same `updateMap` code the simulation uses.
+The website opens on the **Real sensor** tab (the **Simulation** is the second tab). A laser distance sensor on a servo sweeps half a circle, the ESP32 sends each angle and distance to the laptop over USB, and the website turns them into a map with the same `updateMap` code the simulation uses.
+
+The map is a **circle with a 4 m radius** (8 m across), centred on the page, because the sensor can see about 4 m in every direction. Where the sensor finds nothing within 4 m, the map turns white all the way to the edge of the circle, with no wall.
 
 ### Parts list
 
@@ -97,8 +99,8 @@ The website has a **Real sensor** mode. A laser distance sensor on a servo sweep
 1. **Upload the code.** Open [firmware/lidar_scanner/lidar_scanner.ino](firmware/lidar_scanner/lidar_scanner.ino) in the Arduino IDE. The guide at the top of the file explains how to add the ESP32 board, install the `Adafruit_VL53L1X` and `ESP32Servo` libraries, and upload.
 2. **Attach the servo arm.** After the upload, the servo goes to its **resting position**: 90 degrees, pointing straight ahead. Attach the arm with the sensor pointing straight ahead. The scanner then waits. It does not sweep until it is told to start.
 3. **Check it in the Serial Monitor** (115200 baud, line ending "Newline"). Press the EN button on the ESP32 and you should see `READY` and `STATUS,STOPPED`. Type `START` and press Enter to see lines like `90,1234,1` (angle, distance in mm, 1 = good reading), with `SWEEP_END` after each sweep. Type `STOP` to stop it. If you see "sensor not found", check the wiring. **Close the Serial Monitor afterwards**, because only one program can use the USB port at a time.
-4. **Open the website in Chrome or Edge on a computer** (Web Serial does not work in Firefox, Safari or on phones). Choose **Real sensor** at the top.
-5. **The scanner starts in the middle of the map, facing up**, so you don't have to click first. Put the real scanner where you want the middle of the map to be. If the sensor doesn't point "up" on the map, use the **Scanner faces** slider: it sets the way the sensor points when the servo is at 90 degrees (90 = up on the map).
+4. **Open the website in Chrome or Edge on a computer** (Web Serial does not work in Firefox, Safari or on phones). It opens on the **Real sensor** tab.
+5. **The scanner starts in the middle of the round map, facing up**, so you don't have to click first. Put the real scanner where you want the middle of the map to be. If the sensor doesn't point "up" on the map, use the **Scanner faces** slider: it sets the way the sensor points when the servo is at 90 degrees (90 = up on the map).
 6. **Click Connect sensor** and pick the ESP32 (it may be called "CP2102" or "USB to UART"). The status shows **Stopped (resting)**.
 7. **Click Start.** The status changes to **Scanning**, and green dots appear as the beam sweeps, like a radar. **Click Stop** to stop. The servo goes back to its resting position (90 degrees). Start and Stop only work while the sensor is connected. If the scanner doesn't answer Start, the page tries once more, then tells you to unplug the USB, plug it back in and connect again.
 8. **Click Disconnect** when you are done. The page sends Stop first, so the scanner always ends at rest. It also tries to send Stop if you close the page.
@@ -114,7 +116,7 @@ The website has a **Real sensor** mode. A laser distance sensor on a servo sweep
 The map shows what the room looks like **now**, not everything the sensor has ever seen. If you scan an empty room and then put a box in front of the scanner, the next sweep shows the box, and the old wall behind it disappears from the map.
 
 How it works: for every direction, the page keeps only the **latest good reading**. A "direction" means the scanner position, the servo angle (to the nearest 2 degrees) and whether Turn 180° is on. When a new reading arrives for the same direction, it replaces the old one. Then the page clears the map and rebuilds it from the stored readings with the same `updateMap` code as the simulation, at most once per screen frame so it stays fast. A few details:
-- A failed reading (ok = 0) doesn't replace anything, so a glitch can't erase a real wall. Directions that only ever gave failed readings stay gray.
+- When the sensor sees nothing within 4 m, it sends ok = 0. That direction turns white all the way to the edge of the circle. But ok = 0 never replaces a wall already seen in that direction, so a glitch can't erase a real wall. (This means if you take away a box and there is nothing behind it within 4 m, the box stays until you click **Clear map**.)
 - Readings from other scanner positions stay until a newer reading from the same position and direction replaces them.
 - Each reading's direction is worked out again on every rebuild, so changing the **Scanner faces** slider or **Flip left/right** redraws the whole map correctly.
 - The radar dots follow the same rule: one dot per direction, the newest.

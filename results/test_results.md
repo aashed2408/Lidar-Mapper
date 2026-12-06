@@ -68,13 +68,14 @@ Image 800 x 640 px -> grid 200 x 160 cells, 0 cells different
 - PASS: turned 180: 90 degrees points down
 - PASS: ok = 0 is a miss out to 4 m
 - PASS: 4 m or more is a miss
-- PASS: the room map is 8 m x 8 m (160 x 160 cells)
+- PASS: the round map's grid is 8 m x 8 m (160 x 160 cells, a 4 m circle inside)
 - PASS: 91 readings and 1 sweep end were read
 - PASS: the wall in front (y = 5.5 m) is occupied
 - PASS: the wall on the left (x = 2.5 m) is occupied
 - PASS: the wall on the right (x = 5.5 m) is occupied
 - PASS: the floor in front of the scanner is free
 - PASS: behind the scanner is still unknown
+- PASS: round PNG: inside the 4 m circle is solid, the corners are see-through
 - PASS: PNG colours: white free, black wall, gray unknown
 
 ## Test 7: Real sensor: READY and STATUS lines
@@ -94,9 +95,12 @@ Image 800 x 640 px -> grid 200 x 160 cells, 0 cells different
 - PASS: box: the old wall at 3 m behind the box is no longer occupied
 - PASS: box: other directions still show the wall at 3 m
 - PASS: box: 91 directions stored (new readings replaced old ones)
-- PASS: ok = 0: the reading is not stored
+- PASS: ok = 0: it doesn't replace the stored wall
 - PASS: ok = 0: the wall at 3 m is still occupied
 - PASS: angles are rounded to the nearest 2 degrees (29.4 replaces 30)
+- PASS: no obstacle: white all the way to the edge of the 4 m circle, no wall
+- PASS: no obstacle, then a box: the box replaces the white
+- PASS: then ok = 0 again: the box stays (a failed reading never erases a wall)
 - PASS: Turn 180°: both readings are kept
 - PASS: Turn 180°: wall 2 m ahead (y = 6) AND 1 m behind (y = 3) are occupied
 - PASS: two positions: one reading each is kept

@@ -87,8 +87,9 @@ button:disabled { background: #9aa4b5; cursor: default; }
 .modes label { cursor: pointer; }
 
 /* Real sensor mode */
-.sensorView { max-width: 600px; }
-#sensorCanvas { background: #808080; }
+.views.centred { justify-content: center; }
+.sensorView { flex: 0 1 600px; text-align: center; }
+.sensorView canvas { background: transparent; border: none; } /* the map itself is round */
 .scanState { font-weight: 700; }
 .scanState.scanning { color: #1a8a3a; }
 .scanState.stopped { color: #2f6fde; }
