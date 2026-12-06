@@ -125,7 +125,7 @@ Gaps: 3257 gray speckles in open space from the beams alone, 0 after filling the
 - PASS: zoom levels go from 4 m (zoomed out) to 0.5 m (zoomed in)
 - PASS: not zoomed: 160 x 160 squares of 5 cm (same as before)
 - PASS: zoomed to 1 m: still 160 x 160 squares, now 1.25 cm each (4 times more detail)
-  Walls 0.5 m away. Not zoomed: 66 black squares, 256 squares inside. Zoomed to 1 m: 181 black squares, 4060 squares inside.
+  Walls 0.5 m away. Not zoomed: 70 black squares, 256 squares inside. Zoomed to 1 m: 295 black squares, 4060 squares inside.
 - PASS: the wall straight ahead is occupied, zoomed out and zoomed in
 - PASS: zoomed in, the same room is drawn with many more squares (more detail)
 - PASS: zoomed in, the inside of the room is fully white (no gray)
@@ -133,5 +133,17 @@ Gaps: 3257 gray speckles in open space from the beams alone, 0 after filling the
 - PASS: zooming in and back out loses nothing (the map is identical)
 - PASS: zoomed to 1 m, a wall 3 m away is off the map, and the floor in front of it is white
 - PASS: download when zoomed: the corners are see-through and the middle is not
+
+## Test 10: Real sensor: wall dots joined into lines
+
+  Zoom 4 m, wall 2 m away: 26 holes along the wall with dots only, 0 after joining.
+- PASS: zoom 4 m: the wall is a joined-up line with no holes
+  Zoom 1 m, wall 0.5 m away: 26 holes along the wall with dots only, 0 after joining.
+- PASS: zoom 1 m: the wall is a joined-up line with no holes
+- PASS: the joined wall stays on the wall (nothing black in the room in front of it)
+- PASS: big jump (box at 1 m, wall at 3 m): the box and the wall are not joined
+- PASS: big jump: the box's own front is still a joined-up line
+- PASS: a single wall dot with open space either side stays a single dot
+- PASS: wall taken away: its line is gone after the next sweep
 
 All checks passed.
