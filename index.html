@@ -109,7 +109,11 @@
           <button id="turn180">Turn 180&deg;</button>
           <button id="flip">Flip left/right</button>
           <button id="downloadMap">Download map as PNG</button>
+        </div>
+        <!-- Zoom: its own row, with the current zoom shown between the buttons -->
+        <div class="buttons zoomRow">
           <button id="zoomOut">Zoom out &minus;</button>
+          <span id="zoomLabel" class="zoomLabel"></span>
           <button id="zoomIn">Zoom in +</button>
         </div>
         <p class="tip">Zoom in to scan small spaces in more detail. Zooming in makes the map smaller and its squares smaller, so you see more detail. The map stays centred on the middle, where the scanner starts.</p>

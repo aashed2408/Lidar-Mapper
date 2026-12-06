@@ -471,6 +471,7 @@ function setZoom(radiusM) {
   $("zoomOut").disabled = k === 0;                       // already zoomed all the way out
   $("zoomIn").disabled = k === ZOOM_RADII.length - 1;    // already zoomed all the way in
   $("zoomRadius").textContent = zoomRadius;
+  $("zoomLabel").textContent = `Map: ${zoomRadius} m all around`;
   const squareCm = (sensorMap.cell * 100).toFixed(2).replace(/\.?0+$/, "");
   $("zoomInfo").textContent = `Each square is ${squareCm} cm. Anything farther than ${zoomRadius} m from the middle is off the map.`;
   requestSensorDraw();
