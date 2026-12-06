@@ -37,6 +37,7 @@ A VL53L1X laser distance sensor sits on a small servo motor. The servo turns it 
 - **Start and Stop from the website:** when stopped, the scanner rests at 90°, pointing straight ahead.
 - **Newest scan wins:** the map shows the room as it is *now*. Put a box in front of the scanner and the next sweep shows the box, and the old wall behind it disappears from the map. Take the box away and the next sweep clears it again.
 - **No gray speckles:** the gaps between the beams are filled in, so open space shows as solid white.
+- **Walls are joined-up lines:** neighbouring wall dots are connected, unless there's a big jump between them (like a box in front of a wall).
 - **Mapping a bigger area:** turn the scanner around to see the other half of the room, or move it to new spots. Readings from every spot stay on the map.
 - **Download the map** as a PNG picture.
 
@@ -146,9 +147,18 @@ After every rebuild, the page fills the wedge between each pair of neighbouring 
 
 It only fills squares that are still gray, so it never paints over a wall or anything the real beams found.
 
+## Joining the wall dots into lines
+
+Each beam only marks one square as a wall, so on their own the walls are dotted lines, which is easy to see when you zoom in. So the page joins the dots of neighbouring beams with a straight black line, as long as they belong to the same wall:
+- **Both beams must have hit something.** A dot next to open space stays a dot.
+- **The two dots must be close together.** Neighbouring beams spread apart with distance (about 3.5 cm apart at 1 m, 14 cm at 4 m). Two dots are joined if they are at most 3 times that apart, or 10 cm, whichever is bigger.
+- **A bigger jump means two different things,** like a box in front of a wall, so they are not joined.
+
+When two dots are joined, the floor in front of the line is filled white right up to it. The lines are worked out again from the stored readings on every rebuild, so when something is taken away, its line disappears on the next sweep too.
+
 ## Tips
 
-- **Walls look like dotted lines.** The beams are 2° apart and spread out with distance: 3 m away, neighbouring beams land about 10 cm apart. The floor in front of a wall is filled in white, but the wall itself only shows where a beam actually hit it.
+- **Wall corners can be slightly cut or rounded.** The beams are 2° apart and spread out with distance (3 m away, neighbouring beams land about 10 cm apart), and a wall line is drawn straight from one dot to the next. A wall seen almost edge-on can have dots too far apart to be joined, so it may still look dotted.
 - **Some surfaces give bad readings.** Glass, mirrors, shiny and very dark surfaces can confuse the sensor.
 - **If the ESP32 keeps restarting when the servo moves,** the USB port may not give enough power. Try another port or a powered USB hub.
 - **If no port shows up in the Arduino IDE,** try another USB cable (many only charge), or install the CP210x driver from silabs.com.
@@ -287,7 +297,7 @@ The path from the living room to the bedroom was 9.7 m long, compared with 9.0 m
 
 **The website:** open the [live site](https://aashed2408.github.io/Lidar-Mapper/). To run it from your own computer, use a local web server, because browsers block JavaScript modules opened straight from a file.
 
-**The tests** (need Node). They check the simulation, floor plan uploads, the line reading for the real sensor, and "newest scan wins", and zoom (83 checks), and write the results to [results/test_results.md](results/test_results.md):
+**The tests** (need Node). They check the simulation, floor plan uploads, the line reading for the real sensor, "newest scan wins", zoom, and joining the wall dots (90 checks), and write the results to [results/test_results.md](results/test_results.md):
 
 ```bash
 node tests/test.mjs

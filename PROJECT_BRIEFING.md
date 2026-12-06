@@ -16,7 +16,7 @@
 - **This is not full SLAM.** In both the simulator and the real scanner, the position is always known: the code is told it, or the person clicks it. The project does the *mapping* half of SLAM, not the *localization* half.
 - **The real scanner sweeps 180°, not 360°.** It sees half a circle at a time. "Turn 180°" lets you scan the other half by turning it around by hand.
 - **Test numbers are from simulations, not from the real room.** There are no measured accuracy numbers for the real scanner.
-- **Check which changes are live.** The round 4 m map and the new tab order (PR #6) are merged and live. PR #7 (removed objects clear on the next sweep, and no gray speckles between beams) is merged and live. The latest addition (PR #8: zoom in and out) was **open, not yet merged**, when this was written. If PR #8 hasn't been merged, the live site has no zoom buttons. Section 7 explains all three.
+- **Check which changes are live.** The round 4 m map and the new tab order (PR #6) are merged and live. PR #7 (removed objects clear on the next sweep, and no gray speckles between beams) is merged and live. Zoom (PR #8, with the buttons moved onto their own row in PR #9) is merged and live. The latest addition (PR #10: wall dots joined into lines) was **open, not yet merged**, when this was written. If PR #10 hasn't been merged, the walls on the live site are still dotted. Section 7 explains all of these.
 
 ---
 
@@ -47,7 +47,9 @@ It started as a Python simulation of a small round robot with a spinning laser s
 | 6 Dec 2026 | Real sensor improvements: visible cursor, scanner starts in the centre, **Start/Stop with a resting position**, **"newest scan wins"** | #5 (merged) |
 | 6 Dec 2026 | **Round 4 m map**, "no obstacle = white to the edge", Real sensor becomes the first tab | #6 (merged) |
 | 6 Dec 2026 | **Removed objects clear on the next sweep**, **gaps between beams filled** (no gray speckles), README rewritten for the finished project, this briefing added | #7 (merged) |
-| 6 Dec 2026 | **Zoom in and out** on the real-sensor map, for more detail in small spaces | #8 (**open, not yet merged**) |
+| 6 Dec 2026 | **Zoom in and out** on the real-sensor map, for more detail in small spaces | #8 (merged) |
+| 6 Dec 2026 | Zoom buttons moved onto their own row, with the current zoom shown between them | #9 (merged) |
+| 6 Dec 2026 | **Wall dots joined into lines** (unless there's a big jump between them) | #10 (**open, not yet merged**) |
 
 The owner uploaded the firmware to their own ESP32 between #5 and #6 and confirmed it works.
 
@@ -266,7 +268,7 @@ Real sensors are never perfect. The simulator adds random **Gaussian (bell-curve
 
 **Test 5:** downloading the example floor plan (800 × 640 px) and reading it back gives a 200 × 160 grid with **0 cells different** from the built-in house.
 
-**Overall:** the test file has **83 checks in 9 tests, all passing** (Tests 6–9 are the real-sensor tests in Part 3).
+**Overall:** the test file has **90 checks in 10 tests, all passing** (Tests 6–10 are the real-sensor tests in Part 3).
 
 ### Findings (from the README; keep their meaning)
 1. **The robot can map a whole house on its own.** At 2 cm noise: 100% of the floor seen, 99.3% correct, 0 bumps, 87 scans, about 42 m driven.
@@ -440,7 +442,7 @@ STATUS,STOPPED
 
 ---
 
-## 7. The newest changes: PR #6 and PR #7 (merged), and PR #8 (open when this was written)
+## 7. The newest changes: PRs #6 to #9 (merged), and PR #10 (open when this was written)
 
 ### PR #6
 
@@ -483,7 +485,22 @@ Both were tested in Node and in a headless browser with a pretend ESP32 copying 
 - The limit on detail: the beams are still 2° apart, so even at 1 m, neighbouring beams land about 3.5 cm apart. Walls look like finer dotted lines, and the gap filling keeps the floor white. The VL53L1X's own error (around 1–2 cm) also matters at the smallest zoom levels.
 - How it works in the code: positions are always stored in the full 8 m map's metres, and `rebuild` gets an `origin` (where the zoomed map's corner is) so everything lines up.
 
-### Real-sensor tests (Tests 6–9, 67 of the 83 checks)
+### PR #9 (zoom buttons on their own row)
+- On a normal laptop screen the two zoom buttons had been split across two lines. Now they sit together on their own row: **[Zoom out −] Map: 4 m all around [Zoom in +]**.
+- The text between them changes on every click. This matters because on an empty (all gray) map, zooming looks the same, and the owner first thought the buttons did nothing.
+
+### PR #10 (wall dots joined into lines)
+- **The problem:** zoomed in, the walls were only dots. Each beam marks just one square as a wall, and the beams are 2° apart.
+- **The fix:** after each rebuild, the hit points of every two neighbouring beams (same position, same Turn 180° state) are joined with a straight black line, if they are the same wall:
+  - both beams must have hit something;
+  - the two dots must be close: at most **3 × the beam spacing** at that distance (the spacing is distance × 2°, about 3.5 cm at 1 m and 14 cm at 4 m), or **10 cm**, whichever is bigger.
+- **Big jumps are not joined.** For example, a box at 1 m in front of a wall at 3 m stays separate from the wall. This was the owner's own requirement.
+- When two dots are joined, the white fill goes right up to the line between them, so there are no gray specks just inside the walls.
+- The lines are worked out again from the stored readings on every rebuild, so "newest scan wins" still works: take something away and its line is gone on the next sweep.
+- In the code: `connectWalls` and `sameWall` in `js/scanstore.js`, with the two settings `WALL_JOIN_SPACINGS = 3` and `WALL_JOIN_MIN_M = 0.1`.
+- A rebuild takes about 7 ms with 5 scanner positions (both halves) at the normal zoom, and about 28 ms at the 1 m zoom.
+
+### Real-sensor tests (Tests 6–10, 74 of the 90 checks)
 **Test 6:**
 - line reading: valid readings, ok = 0 readings, `SWEEP_END`, empty lines, the wiring warning, and broken lines treated as messages;
 - chunks joined into whole lines;
@@ -519,6 +536,13 @@ Both were tested in Node and in a headless browser with a pretend ESP32 copying 
 - a wall 3 m away is off a 1 m map, and the floor in front of it is white;
 - the zoomed PNG download is still round.
 
+**Test 10 (wall dots joined into lines):**
+- a straight wall (2 m away at the normal zoom, 0.5 m away at the 1 m zoom) has 26 holes with dots only, and 0 after joining;
+- the joined wall stays on the wall (nothing black in the room in front of it);
+- a box at 1 m in front of a wall at 3 m is not joined to the wall, but the box's own front is a joined-up line;
+- a single wall dot with open space on both sides stays a single dot;
+- taking a wall away (newest scan wins) also removes its line.
+
 ---
 
 ## 8. Problems solved along the way (good story material)
@@ -536,7 +560,7 @@ Both were tested in Node and in a headless browser with a pretend ESP32 copying 
 - **The invisible cursor.** The Windows inverting crosshair over middle gray.
 - **Old walls staying on the map.** "Newest scan wins".
 - **"Failed reading" and "nothing there" look the same** (both ok = 0). At first ok = 0 could only fill white where no wall had been seen. Real use showed that a removed object then left a dent, so now the newest reading always wins.
-- **Dotted walls.** The beams are 2° apart and spread out with distance: at 3 m, neighbouring beams land about 10 cm apart. So far walls show as dotted black lines. Open space used to show gray speckles between the white beam lines, until PR #7 filled the gaps between neighbouring beams.
+- **Dotted walls.** The beams are 2° apart and spread out with distance: at 3 m, neighbouring beams land about 10 cm apart. So far walls showed as dotted black lines, until PR #10 joined neighbouring dots (but not across big jumps). Open space used to show gray speckles between the white beam lines, until PR #7 filled the gaps between neighbouring beams.
 
 ---
 
@@ -553,7 +577,7 @@ Both were tested in Node and in a headless browser with a pretend ESP32 copying 
   - 40 ms settle per step, 300 ms before the first reading;
   - 115200 baud, 50 ms timing budget, long mode, about 4 m range.
 - **Real map:** circle of 4 m radius (PR #6); before that, an 8 × 8 m square.
-- **Tests:** 83 checks in 9 tests, all passing.
+- **Tests:** 90 checks in 10 tests, all passing.
 
 ---
 

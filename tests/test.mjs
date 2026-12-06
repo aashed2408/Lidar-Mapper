@@ -403,10 +403,13 @@ log();
     const wb = [...w.readings.values()].map((r) => w.beamFor(r, HEADING, false));
     const wplain = newRoomMap();
     updateMap(wplain, 4, 4, wb.map((x) => x.angleRad), wb.map((x) => x.distanceM), wb.map((x) => x.hit));
+    // (The gap filling on its own. The wall lines added after it are checked in Test 10.)
+    const wgaps = { ...wplain, data: Float64Array.from(wplain.data) };
+    w.fillGaps(wgaps, HEADING, false);
     let changed = 0, walls = 0;
     for (let i = 0; i < wplain.data.length; i++) {
       if (isOccupied(wplain.data[i])) walls++;
-      if (!isUnknown(wplain.data[i]) && wplain.data[i] !== wm.data[i]) changed++;
+      if (!isUnknown(wplain.data[i]) && wplain.data[i] !== wgaps.data[i]) changed++;
     }
     check(`gaps: only gray cells are filled (all ${walls} wall cells and every white cell unchanged)`, walls > 0 && changed === 0);
   }
@@ -547,6 +550,116 @@ log();
   const png = mapToRgba(zoomed, 1, true);
   check("download when zoomed: the corners are see-through and the middle is not",
     png.rgba[3] === 0 && png.rgba[(80 * png.width + 80) * 4 + 3] === 255);
+}
+log();
+
+// ---------- Test 10: wall dots joined into lines ----------
+log("## Test 10: Real sensor: wall dots joined into lines");
+log();
+{
+  const HEADING = 90;
+  // A straight wall D metres in front of the scanner (y = 4 + D), seen from servo 30 to 150 degrees.
+  // The distance along each beam to a straight wall is D / sin(angle).
+  // Zoom 4 m: the wall is 2 m away. Zoom 1 m: 0.5 m away (so it fits on the map).
+  const wallDist = (zoomRadius) => (zoomRadius >= 2 ? 2 : 0.5);
+  const makeWall = (zoomRadius) => {
+    const D = wallDist(zoomRadius);
+    const s = new ScanStore();
+    const q = s.addPosition(4, 4);
+    for (let a = 30; a <= 150; a += 2) {
+      s.add(q, { angleDeg: a, distanceMm: Math.round((D * 1000) / Math.sin((a * Math.PI) / 180)), ok: true }, false);
+    }
+    const map = newRoomMap(zoomRadius);
+    s.rebuild(map, HEADING, false, { x: 4 - zoomRadius, y: 4 - zoomRadius });
+    return { s, map };
+  };
+  // Walk along the middle of the wall (D metres either side of straight ahead) and count
+  // the spots with no black square within one square of the wall line.
+  const holesInWall = (map, zoomRadius) => {
+    const o = 4 - zoomRadius, D = wallDist(zoomRadius);
+    let holes = 0;
+    for (let x = 4 - D / 2; x <= 4 + D / 2; x += map.cell / 2) {
+      const c = Math.floor((x - o) / map.cell), r = Math.floor((4 + D - o) / map.cell);
+      let found = false;
+      for (let dr = -1; dr <= 1; dr++) if (isOccupied(map.data[(r + dr) * map.nx + c])) found = true;
+      if (!found) holes++;
+    }
+    return holes;
+  };
+  // The same wall with only the beam dots (no joining), to compare.
+  const dotsOnly = (zoomRadius) => {
+    const { s } = makeWall(zoomRadius);
+    const m = newRoomMap(zoomRadius);
+    const o = 4 - zoomRadius;
+    for (const r of s.readings.values()) {
+      const b = s.beamFor(r, HEADING, false);
+      updateMap(m, 4 - o, 4 - o, [b.angleRad], [b.distanceM], [b.hit]);
+    }
+    return m;
+  };
+
+  for (const zoom of [4, 1]) {
+    const { map } = makeWall(zoom);
+    const before = holesInWall(dotsOnly(zoom), zoom), after = holesInWall(map, zoom);
+    log(`  Zoom ${zoom} m, wall ${wallDist(zoom)} m away: ${before} holes along the wall with dots only, ${after} after joining.`);
+    check(`zoom ${zoom} m: the wall is a joined-up line with no holes`, before > 0 && after === 0);
+  }
+  {
+    const { map } = makeWall(1);
+    // The wall line (0.5 m away) must not spill into the room: nothing black closer than 0.47 m.
+    let blackInRoom = 0;
+    for (let r = 0; r < map.ny; r++) for (let c = 0; c < map.nx; c++) {
+      const x = 3 + (c + 0.5) * map.cell, y = 3 + (r + 0.5) * map.cell;
+      if (y > 4.02 && y < 4.47 && Math.abs(x - 4) < 0.5 && isOccupied(map.data[r * map.nx + c])) blackInRoom++;
+    }
+    check("the joined wall stays on the wall (nothing black in the room in front of it)", blackInRoom === 0);
+  }
+
+  // A big jump: a box at 1 m (servo 80-100 degrees) in front of a wall 3 m away.
+  // The box and the wall must NOT be joined.
+  {
+    const s = new ScanStore();
+    const q = s.addPosition(4, 4);
+    for (let a = 0; a <= 180; a += 2) s.add(q, { angleDeg: a, distanceMm: a >= 80 && a <= 100 ? 1000 : 3000, ok: true }, false);
+    const map = s.rebuild(newRoomMap(), HEADING, false);
+    // Between the box (1 m) and the wall (3 m), along the 79 and 101 degree directions, there should be no black.
+    let bridge = 0;
+    for (const a of [79, 101]) {
+      const rad = ((HEADING + a - 90) * Math.PI) / 180;
+      for (let d = 1.15; d <= 2.85; d += 0.01) {
+        const c = Math.floor((4 + d * Math.cos(rad)) / map.cell), r = Math.floor((4 + d * Math.sin(rad)) / map.cell);
+        if (isOccupied(map.data[r * map.nx + c])) bridge++;
+      }
+    }
+    check("big jump (box at 1 m, wall at 3 m): the box and the wall are not joined", bridge === 0);
+    // The box itself and the wall itself are each joined up.
+    let boxJoined = true;
+    for (let x = 3.9; x <= 4.1; x += 0.01) {
+      const c = Math.floor(x / map.cell);
+      const near = [-1, 0, 1].some((dr) => isOccupied(map.data[(Math.floor(5 / map.cell) + dr) * map.nx + c]));
+      if (!near) boxJoined = false;
+    }
+    check("big jump: the box's own front is still a joined-up line", boxJoined);
+  }
+
+  // Readings with nothing within 4 m (ok = 0) next to a wall dot are not joined to anything.
+  {
+    const s = new ScanStore();
+    const q = s.addPosition(4, 4);
+    for (let a = 0; a <= 180; a += 2) s.add(q, a === 90 ? { angleDeg: a, distanceMm: 2000, ok: true } : { angleDeg: a, distanceMm: 0, ok: false }, false);
+    const map = s.rebuild(newRoomMap(), HEADING, false);
+    let black = 0;
+    for (const v of map.data) if (isOccupied(v)) black++;
+    check("a single wall dot with open space either side stays a single dot", black === 1);
+  }
+
+  // Taking the wall away (newest scan wins) also removes its line.
+  {
+    const { s } = makeWall(4);
+    for (let a = 30; a <= 150; a += 2) s.add(0, { angleDeg: a, distanceMm: 0, ok: false }, false);
+    const map = s.rebuild(newRoomMap(), HEADING, false);
+    check("wall taken away: its line is gone after the next sweep", map.data.every((v) => !isOccupied(v)));
+  }
 }
 log();
 
