@@ -269,6 +269,16 @@ log();
 }
 log();
 
+// Garbage from the ESP32 restarting when the port opens.
+{
+  const g = parseLine("\uFFFD\uFFFD\uFFFD\u0000\u00FF6,556,1,0");
+  check("garbage symbols in front of a reading are thrown away (it is still a reading)",
+    g.type === "reading" && g.angleDeg === 6 && g.distanceMm === 556 && g.ok === true && g.status === 0);
+  check("garbage symbols in front of READY are thrown away", parseLine("\uFFFD\uFFFDREADY").type === "ready");
+  check("a line of only garbage is ignored", parseLine("\uFFFD\uFFFD\u0000") === null);
+}
+log();
+
 // ---------- Test 8: newest scan wins ----------
 log("## Test 8: Real sensor: newest scan wins");
 log();

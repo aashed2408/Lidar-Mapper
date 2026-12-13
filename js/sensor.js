@@ -69,7 +69,10 @@ export function usableReading(reading) {
 //   { type: "message", text }                       for any other text
 //   null                                            for an empty line
 export function parseLine(line) {
-  const text = String(line).trim();
+  // Throw away garbage symbols first. When the port opens, the ESP32 restarts and its
+  // start-up text arrives at a different speed, which looks like "����". Only normal
+  // letters, digits and punctuation (and tabs) are kept.
+  const text = String(line).replace(/[^\x20-\x7E\t]/g, "").trim();
   if (text === "") return null;
   const upper = text.toUpperCase();
   if (upper === "SWEEP_END") return { type: "sweepEnd" };

@@ -229,6 +229,12 @@ void scanStep() {
   }
 }
 
+// Does the sensor answer on the I2C bus? (A quick "hello" to address 0x29.)
+bool sensorAnswers() {
+  Wire.beginTransmission(0x29);
+  return Wire.endTransmission() == 0;
+}
+
 void setup() {
   Serial.begin(115200);
   delay(200);
@@ -240,8 +246,11 @@ void setup() {
   servo.write(REST_ANGLE); // the resting position: straight ahead
 
   // Start the I2C bus and look for the sensor.
+  // First check that something answers at the sensor's address (0x29). If nothing
+  // does (a loose wire), the library's begin() would wait for it forever, and this
+  // error message would never be printed.
   Wire.begin(SDA_PIN, SCL_PIN);
-  while (!sensor.begin(0x29, &Wire)) {
+  while (!sensorAnswers() || !sensor.begin(0x29, &Wire)) {
     // Not found: keep telling the user every second.
     Serial.println("ERROR: VL53L1X sensor not found. Check the wiring: "
                    "VIN->3V3, GND->GND, SDA->GPIO21, SCL->GPIO22.");

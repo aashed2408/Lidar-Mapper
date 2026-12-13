@@ -88,6 +88,10 @@ Image 800 x 640 px -> grid 200 x 160 cells, 0 cells different
 - PASS: other text is a message
 - PASS: a start-up conversation is read line by line without errors
 
+- PASS: garbage symbols in front of a reading are thrown away (it is still a reading)
+- PASS: garbage symbols in front of READY are thrown away
+- PASS: a line of only garbage is ignored
+
 ## Test 8: Real sensor: newest scan wins
 
 - PASS: empty room: the wall at 3 m straight ahead is occupied
