@@ -162,6 +162,7 @@ When two dots are joined, the floor in front of the line is filled white right u
 - **Some surfaces give bad readings.** Glass, mirrors, shiny and very dark surfaces can confuse the sensor.
 - **Objects closer than about 4 cm can't be measured.** That's the sensor's minimum range. When the sensor reports that something is too close (status 3 or 13), the map marks an object right in front of the scanner and leaves the space behind it gray (unknown), instead of painting it white. "Latest reading" shows "too close" and the sensor's code. This needs the current firmware uploaded to the ESP32.
 - **If the ESP32 keeps restarting when the servo moves,** the USB port may not give enough power. Try another port or a powered USB hub.
+- **If the website says "Scanner not responding",** open the Arduino Serial Monitor (115200 baud, New Line) and press the ESP32's EN button. If it prints `ERROR: VL53L1X sensor not found`, a sensor wire is loose: check VIN→3V3, GND→GND, SDA→GPIO21 and SCL→GPIO22. (Before the current firmware, a loose sensor wire made the ESP32 freeze silently after "LiDAR scanner starting".)
 - **If no port shows up in the Arduino IDE,** try another USB cable (many only charge), or install the CP210x driver from silabs.com.
 
 ---

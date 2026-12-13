@@ -16,7 +16,7 @@
 - **This is not full SLAM.** In both the simulator and the real scanner, the position is always known: the code is told it, or the person clicks it. The project does the *mapping* half of SLAM, not the *localization* half.
 - **The real scanner sweeps 180°, not 360°.** It sees half a circle at a time. "Turn 180°" lets you scan the other half by turning it around by hand.
 - **Test numbers are from simulations, not from the real room.** There are no measured accuracy numbers for the real scanner.
-- **Check which changes are live.** The round 4 m map and the new tab order (PR #6) are merged and live. PR #7 (removed objects clear on the next sweep, and no gray speckles between beams) is merged and live. Zoom (PR #8, with the buttons moved onto their own row in PR #9) is merged and live. Wall dots joined into lines (PR #10) is merged and live. The latest fix (PR #11: objects too close to measure) was **open, not yet merged**, when this was written. It also needs the new firmware uploaded to the ESP32. Section 7 explains all of these.
+- **Check which changes are live.** The round 4 m map and the new tab order (PR #6) are merged and live. PR #7 (removed objects clear on the next sweep, and no gray speckles between beams) is merged and live. Zoom (PR #8, with the buttons moved onto their own row in PR #9) is merged and live. Wall dots joined into lines (PR #10) is merged and live. Objects too close to measure (PR #11) is merged, but needs the new firmware uploaded to the ESP32. The latest fix (PR #12: the ESP32 no longer freezes when the sensor is disconnected) was **open, not yet merged**, when this was written. Section 7 explains all of these.
 
 ---
 
@@ -50,7 +50,8 @@ It started as a Python simulation of a small round robot with a spinning laser s
 | 6 Dec 2026 | **Zoom in and out** on the real-sensor map, for more detail in small spaces | #8 (merged) |
 | 6 Dec 2026 | Zoom buttons moved onto their own row, with the current zoom shown between them | #9 (merged) |
 | 6 Dec 2026 | **Wall dots joined into lines** (unless there's a big jump between them) | #10 (merged) |
-| 6 Dec 2026 | **Objects too close to measure** are no longer painted as empty space; the firmware now sends the sensor's status code | #11 (**open, not yet merged**) |
+| 6 Dec 2026 | **Objects too close to measure** are no longer painted as empty space; the firmware now sends the sensor's status code | #11 (merged) |
+| 13 Dec 2026 | The ESP32 **no longer freezes** at start-up when a sensor wire is loose; it prints the "sensor not found" error instead | #12 (**open, not yet merged**) |
 
 The owner uploaded the firmware to their own ESP32 between #5 and #6 and confirmed it works.
 
@@ -325,7 +326,7 @@ The sensor talks over **I2C** at address **0x29**.
 - **Power-on sequence:**
   1. Prints `LiDAR scanner starting`.
   2. Moves the servo to 90°.
-  3. Looks for the sensor. If it isn't found, it prints this every second, forever: `ERROR: VL53L1X sensor not found. Check the wiring: VIN->3V3, GND->GND, SDA->GPIO21, SCL->GPIO22.`
+  3. Looks for the sensor. If it isn't found, it prints this every second, forever: `ERROR: VL53L1X sensor not found. Check the wiring: VIN->3V3, GND->GND, SDA->GPIO21, SCL->GPIO22.` (Until PR #12, a sensor that didn't answer at all made it freeze silently instead: see section 7.)
   4. Prints `VL53L1X sensor found`, then `READY`, then `STATUS,STOPPED`.
   5. **Waits.** It doesn't sweep until it receives START.
 - **Commands** (one per line at **115200 baud**; upper/lower case, spaces and `\r` are ignored):
@@ -512,6 +513,12 @@ Both were tested in Node and in a headless browser with a pretend ESP32 copying 
 - Old firmware (3-part lines) still works, with the old behaviour.
 - Checked: the firmware against the real library headers (syntax) and in the host simulation (it sends `90,15,0,13` for a pretend object 15 mm away, and `0,0,0,2` for open space), and the website in a headless browser with a pretend ESP32.
 - It hasn't been tested on the real sensor yet, so the exact code the owner's sensor gives at 1–2 cm still has to be confirmed. The Sensor code row shows it.
+
+### PR #12 (the ESP32 froze when the sensor didn't answer)
+- **What the owner saw:** the website said "Scanner not responding". In the Arduino Serial Monitor, after pressing EN, the ESP32 printed its boot text and "LiDAR scanner starting", then nothing. Typing START did nothing.
+- **Cause:** a sensor wire problem, so the sensor didn't answer on the I2C bus. The firmware expected the library's `begin()` to return false, so it could print "sensor not found". But the library's I2C write loops `while(status != 0)` forever when nothing answers, so `begin()` never returned, and `loop()` (which reads START) never ran.
+- **Fix:** before `begin()`, the firmware sends a quick "hello" to address 0x29 (`Wire.beginTransmission` / `endTransmission`). If nothing answers, it prints the "sensor not found" error every second, instead of freezing.
+- Checked: syntax against the real library headers, and the host simulation with the sensor connected (normal start) and disconnected (the error every second).
 
 ### Real-sensor tests (Tests 6–11, 87 of the 103 checks)
 **Test 6:**
